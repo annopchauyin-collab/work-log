@@ -1,0 +1,208 @@
+import type {
+  AiChatResponse,
+  AiSummarizeResponse,
+  Category,
+  GitRepository,
+  Project,
+  SyncLog,
+  WorkItem,
+  WorkItemFilters,
+} from '../types';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  if (init.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(path, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+  }
+  return data as T;
+}
+
+export const api = {
+  // Auth
+  me: () => request<{ authenticated: boolean; username: string }>('/api/auth/me'),
+  login: (username: string, password: string) =>
+    request<{ authenticated: boolean; username: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request<{ authenticated: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  // Projects
+  listProjects: () => request<{ items: Project[] }>('/api/projects'),
+  createProject: (payload: { name: string; slug: string; description?: string; color?: string }) =>
+    request<Project>('/api/projects', { method: 'POST', body: JSON.stringify(payload) }),
+  updateProject: (id: number, payload: Partial<Project>) =>
+    request<Project>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteProject: (id: number) =>
+    request<{ deleted: boolean; soft_deleted?: boolean; message?: string }>(`/api/projects/${id}`, {
+      method: 'DELETE',
+    }),
+
+  // Categories
+  listCategories: () => request<{ items: Category[] }>('/api/categories'),
+  createCategory: (name: string) =>
+    request<Category & { created: boolean }>('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  renameCategory: (id: number, name: string) =>
+    request<Category>(`/api/categories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  mergeCategories: (source_id: number, target_id: number) =>
+    request<{ merged: boolean; moved_items: number }>('/api/categories/merge', {
+      method: 'POST',
+      body: JSON.stringify({ source_id, target_id }),
+    }),
+  deleteCategory: (id: number) =>
+    request<{ deleted: boolean }>(`/api/categories/${id}`, { method: 'DELETE' }),
+
+  // Repositories
+  listRepositories: () =>
+    request<{ items: GitRepository[]; sync_logs: SyncLog[] }>('/api/repositories'),
+  createRepository: (payload: {
+    project_id: number;
+    name: string;
+    repo_url: string;
+    branch: string;
+    auth_type: 'none' | 'token' | 'ssh';
+    token?: string;
+    author_emails: string;
+  }) =>
+    request<GitRepository>('/api/repositories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateRepository: (id: number, payload: Record<string, unknown>) =>
+    request<GitRepository>(`/api/repositories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteRepository: (id: number) =>
+    request<{ deleted: boolean }>(`/api/repositories/${id}`, { method: 'DELETE' }),
+  testConnectionPreview: (payload: {
+    repo_url: string;
+    branch: string;
+    auth_type: 'none' | 'token' | 'ssh';
+    token?: string;
+  }) =>
+    request<{ ok: boolean; message: string; head_hash?: string }>('/api/repositories/test-connection', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testConnection: (id: number) =>
+    request<{ ok: boolean; message: string; head_hash?: string }>(
+      `/api/repositories/${id}/test-connection`,
+      { method: 'POST' }
+    ),
+  syncRepository: (id: number, since_days?: number) =>
+    request<{ status: string; commits_fetched: number; commits_scanned: number }>(
+      `/api/repositories/${id}/sync`,
+      {
+        method: 'POST',
+        body: JSON.stringify(since_days ? { since_days } : {}),
+      }
+    ),
+  syncAllRepositories: (options?: {
+    since_days?: number;
+    stale_only?: boolean;
+    max_age_hours?: number;
+  }) =>
+    request<{
+      total_active: number;
+      targeted_count: number;
+      synced_count: number;
+      skipped_count: number;
+      failed_count: number;
+      total_commits_fetched: number;
+      results: Array<{
+        repository_id: number;
+        name: string;
+        status: 'success' | 'failed';
+        commits_fetched?: number;
+        commits_scanned?: number;
+        error?: string;
+      }>;
+    }>('/api/repositories/sync-all', {
+      method: 'POST',
+      body: JSON.stringify(options || {}),
+    }),
+
+  // Work Items
+  listWorkItems: (filters: Partial<WorkItemFilters>) => {
+    const sp = new URLSearchParams();
+    if (filters.start_date) sp.set('start_date', filters.start_date);
+    if (filters.end_date) sp.set('end_date', filters.end_date);
+    if (filters.project_id) sp.set('project_id', filters.project_id);
+    if (filters.source_type) sp.set('source_type', filters.source_type);
+    if (filters.category_id) sp.set('category_id', filters.category_id);
+    if (filters.status) sp.set('status', filters.status);
+    if (filters.is_pinned) sp.set('is_pinned', 'true');
+    if (filters.q) sp.set('q', filters.q);
+    const qs = sp.toString();
+    return request<{ items: WorkItem[]; count: number }>(`/api/work-items${qs ? `?${qs}` : ''}`);
+  },
+  createWorkItem: (payload: {
+    project_id?: number | null;
+    work_date: string;
+    category_id?: number | null;
+    category_name?: string;
+    title: string;
+    summary?: string | null;
+    status?: 'done' | 'in_progress' | 'blocker';
+    is_pinned?: boolean;
+  }) =>
+    request<{ item: WorkItem; category_created: boolean }>('/api/work-items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateWorkItem: (id: number, payload: Record<string, unknown>) =>
+    request<WorkItem>(`/api/work-items/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteWorkItem: (id: number) =>
+    request<{ deleted: boolean }>(`/api/work-items/${id}`, { method: 'DELETE' }),
+
+  // AI
+  summarize: (payload: {
+    start_date?: string;
+    end_date?: string;
+    project_id?: number | null;
+    source_type?: 'git' | 'manual';
+    category_id?: number | null;
+    status?: 'done' | 'in_progress' | 'blocker';
+    is_pinned?: boolean;
+    q?: string;
+    tone: 'executive' | 'technical' | 'line';
+  }) =>
+    request<AiSummarizeResponse>('/api/ai/summarize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  chat: (message: string) =>
+    request<AiChatResponse>('/api/ai/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
+};

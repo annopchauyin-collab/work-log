@@ -1,0 +1,27 @@
+services:
+  worklog-hub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: worklog-hub
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3001}:3001"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: "file:/app/data/worklog.db"
+      GIT_CACHE_DIR: "/app/data/git-cache"
+      STATIC_DIR: "/app/frontend/dist"
+      NODE_OPTIONS: "--dns-result-order=ipv4first"
+      # Set COOKIE_SECURE=false if accessing over plain HTTP on internal LAN
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+    volumes:
+      - worklog_data:/app/data
+      # Optional: uncomment to mount host SSH keys for SSH Git repos
+      # - ~/.ssh:/root/.ssh:ro
+
+volumes:
+  worklog_data:

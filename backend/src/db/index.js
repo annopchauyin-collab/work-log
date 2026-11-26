@@ -1,0 +1,119 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+
+const DEFAULT_CATEGORIES = [
+  'feature',
+  'bugfix',
+  'infra',
+  'meeting',
+  'support',
+  'planning',
+  'admin',
+];
+
+let dbInstance = null;
+
+export function initDatabase(dbPath) {
+  const dir = path.dirname(dbPath);
+  if (dbPath !== ':memory:' && !fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  const db = new Database(dbPath);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      description TEXT,
+      color TEXT NOT NULL DEFAULT '#3B82F6',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS git_repositories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      repo_url TEXT NOT NULL,
+      branch TEXT NOT NULL DEFAULT 'main',
+      auth_type TEXT NOT NULL DEFAULT 'none' CHECK (auth_type IN ('none', 'token', 'ssh')),
+      encrypted_token TEXT,
+      author_emails TEXT NOT NULL,
+      local_cache_path TEXT,
+      last_synced_hash TEXT,
+      last_synced_at TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS work_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER,
+      work_date TEXT NOT NULL,
+      source_type TEXT NOT NULL CHECK (source_type IN ('git', 'manual')),
+      source_ref TEXT NOT NULL UNIQUE,
+      category_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT,
+      technical_detail TEXT,
+      status TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('done', 'in_progress', 'blocker')),
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL,
+      FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_work_items_work_date ON work_items(work_date);
+    CREATE INDEX IF NOT EXISTS idx_work_items_category_id ON work_items(category_id);
+    CREATE INDEX IF NOT EXISTS idx_work_items_project_id ON work_items(project_id);
+    CREATE INDEX IF NOT EXISTS idx_work_items_pinned_date ON work_items(is_pinned DESC, work_date DESC);
+
+    CREATE TABLE IF NOT EXISTS sync_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      repository_id INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('success', 'failed')),
+      commits_fetched INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      FOREIGN KEY (repository_id) REFERENCES git_repositories(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sync_logs_repo_started ON sync_logs(repository_id, started_at DESC);
+  `);
+
+  const insertCat = db.prepare(
+    'INSERT OR IGNORE INTO categories (name, is_default) VALUES (?, 1)'
+  );
+  const seedTx = db.transaction((names) => {
+    for (const name of names) {
+      insertCat.run(name);
+    }
+  });
+  seedTx(DEFAULT_CATEGORIES);
+
+  dbInstance = db;
+  return db;
+}
+
+export function getDb() {
+  if (!dbInstance) {
+    throw new Error('Database has not been initialized. Call initDatabase() first.');
+  }
+  return dbInstance;
+}

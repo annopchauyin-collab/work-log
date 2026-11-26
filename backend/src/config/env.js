@@ -1,0 +1,49 @@
+import dotenv from 'dotenv';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootEnvPath = path.resolve(__dirname, '../../../.env');
+dotenv.config({ path: rootEnvPath });
+dotenv.config();
+
+function resolveDbPath(rawUrl) {
+  const cleaned = (rawUrl || 'file:./data/worklog.db').replace(/^file:/, '');
+  return path.isAbsolute(cleaned) ? cleaned : path.resolve(process.cwd(), cleaned);
+}
+
+function resolveDirPath(rawDir, fallback) {
+  const value = rawDir || fallback;
+  return path.isAbsolute(value) ? value : path.resolve(process.cwd(), value);
+}
+
+export const env = {
+  port: Number(process.env.PORT || 3001),
+  nodeEnv: process.env.NODE_ENV || 'development',
+  isProd: process.env.NODE_ENV === 'production',
+  dbPath: resolveDbPath(process.env.DATABASE_URL),
+  gitCacheDir: resolveDirPath(process.env.GIT_CACHE_DIR, './data/git-cache'),
+  appEncryptionKey:
+    process.env.APP_ENCRYPTION_KEY ||
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  authUsername: process.env.AUTH_USERNAME || 'admin',
+  authPassword: process.env.AUTH_PASSWORD || 'admin1234',
+  authSecret:
+    process.env.AUTH_SECRET ||
+    process.env.APP_ENCRYPTION_KEY ||
+    'dev-fallback-session-secret-change-in-production',
+  sessionTtlHours: Number(process.env.SESSION_TTL_HOURS || 168),
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  staticDir: process.env.STATIC_DIR || path.resolve(__dirname, '../../../frontend/dist'),
+};
+
+export function validateEnv() {
+  if (!/^[0-9a-fA-F]{64}$/.test(env.appEncryptionKey)) {
+    throw new Error('APP_ENCRYPTION_KEY must be a 64-character hex string (32 bytes).');
+  }
+  if (env.isProd && (!process.env.AUTH_PASSWORD || process.env.AUTH_PASSWORD === 'change-this-strong-password')) {
+    throw new Error('AUTH_PASSWORD must be configured to a strong password in production.');
+  }
+}

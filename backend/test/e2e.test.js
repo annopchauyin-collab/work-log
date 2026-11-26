@@ -1,0 +1,277 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { buildApp } from '../src/app.js';
+import { encryptSecret, decryptSecret } from '../src/utils/crypto.js';
+import { sanitizeText } from '../src/utils/sanitize.js';
+
+function createLocalGitRepo(baseDir) {
+  const workDir = path.join(baseDir, 'sample-src');
+  fs.mkdirSync(workDir, { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: workDir });
+  execFileSync('git', ['config', 'user.name', 'Annop Dev'], { cwd: workDir });
+  execFileSync('git', ['config', 'user.email', 'annop@company.local'], { cwd: workDir });
+
+  fs.writeFileSync(path.join(workDir, 'index.js'), 'console.log("hello");\n');
+  execFileSync('git', ['add', '.'], { cwd: workDir });
+  execFileSync(
+    'git',
+    ['commit', '-m', 'feat: add worklog sync endpoint\n\nIncludes Bearer secret1234567890 token test'],
+    { cwd: workDir }
+  );
+
+  fs.writeFileSync(path.join(workDir, 'fix.js'), 'export const fixed = true;\n');
+  execFileSync('git', ['add', '.'], { cwd: workDir });
+  execFileSync('git', ['commit', '-m', 'fix: resolve date filter bug'], { cwd: workDir });
+
+  // Commit by another author (should be filtered out)
+  fs.writeFileSync(path.join(workDir, 'other.js'), 'export const other = 1;\n');
+  execFileSync('git', ['add', '.'], { cwd: workDir });
+  execFileSync(
+    'git',
+    ['-c', 'user.name=Other Dev', '-c', 'user.email=other@company.local', 'commit', '-m', 'feat: other author work'],
+    { cwd: workDir }
+  );
+
+  return workDir;
+}
+
+test('Worklog Hub Phase 1 End-to-End Integration', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-hub-test-'));
+  const dbPath = path.join(tmpDir, 'test.db');
+  const localRepoPath = createLocalGitRepo(tmpDir);
+
+  let aiCallCount = 0;
+  const mockAiClient = {
+    models: {
+      async generateContent({ contents, config }) {
+        aiCallCount += 1;
+        // Structured output call (Step 1 of /api/ai/chat)
+        if (config?.responseMimeType === 'application/json') {
+          if (String(contents).includes('เดินสายแลน')) {
+            return {
+              text: JSON.stringify({
+                intent: 'LOG_WORK',
+                log_items: [
+                  {
+                    work_date: '2026-11-25',
+                    project_slug: 'scms-backend',
+                    category_name: 'แก้บั๊ก',
+                    is_new_category: false,
+                    title: 'แก้บั๊กหน้าใบงาน SCMS',
+                    summary: 'แก้ไขปัญหาบันทึกใบงานซ้ำในช่วงเช้า',
+                    status: 'done',
+                  },
+                  {
+                    work_date: '2026-11-25',
+                    project_slug: null,
+                    category_name: 'Network / เดินสายแลน',
+                    is_new_category: true,
+                    title: 'ช่วยฝ่ายไอทีเดินสายแลน',
+                    summary: 'เดินสายแลนห้องประชุมช่วงบ่าย',
+                    status: 'done',
+                  },
+                ],
+              }),
+            };
+          }
+          if (String(contents).includes('ไม่มีข้อมูลแน่ๆ')) {
+            return {
+              text: JSON.stringify({
+                intent: 'QUERY',
+                query_filters: {
+                  start_date: '2020-01-01',
+                  end_date: '2020-01-31',
+                  project_slugs: ['scms-backend'],
+                  categories: [],
+                  keywords: [],
+                  output_style: 'default',
+                },
+              }),
+            };
+          }
+          return {
+            text: JSON.stringify({
+              intent: 'QUERY',
+              query_filters: {
+                start_date: '2020-01-01',
+                end_date: '2030-12-31',
+                project_slugs: ['scms-backend'],
+                categories: [],
+                keywords: [],
+                output_style: 'executive',
+              },
+            }),
+          };
+        }
+
+        // Plain markdown synthesis (summarize or chat Step 2)
+        return { text: '### สรุปการทำงาน\n- งานสำคัญทั้งหมดดำเนินการเรียบร้อยแล้ว' };
+      },
+    },
+  };
+
+  const app = await buildApp({ dbPath, aiClient: mockAiClient, logger: false });
+
+  try {
+    // 1. Crypto & Sanitizer unit checks
+    const enc = encryptSecret('ghp_superSecretToken1234567890');
+    assert.notEqual(enc, 'ghp_superSecretToken1234567890');
+    assert.equal(decryptSecret(enc), 'ghp_superSecretToken1234567890');
+    const clean = sanitizeText('password=mySecret123 Bearer abcdef1234567890 ghp_abcdefghijklmnopqrstuvwxyz1234');
+    assert.ok(!clean.includes('mySecret123'));
+    assert.ok(!clean.includes('abcdef1234567890'));
+    assert.ok(!clean.includes('ghp_'));
+
+    // 2. Health is public; protected routes require auth
+    const healthRes = await app.inject({ method: 'GET', url: '/api/health' });
+    assert.equal(healthRes.statusCode, 200);
+
+    const unauthRes = await app.inject({ method: 'GET', url: '/api/projects' });
+    assert.equal(unauthRes.statusCode, 401);
+
+    // 3. Login with valid credentials
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: process.env.AUTH_PASSWORD || 'admin1234' },
+    });
+    assert.equal(loginRes.statusCode, 200);
+    const { token } = loginRes.json();
+    assert.ok(token);
+    const authHeaders = { authorization: `Bearer ${token}` };
+
+    // 4. Create project
+    const projRes = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      headers: authHeaders,
+      payload: { name: 'SCMS Backend', slug: 'scms-backend', color: '#2563EB' },
+    });
+    assert.equal(projRes.statusCode, 201);
+    const project = projRes.json();
+
+    // 5. Add Git repo (with token encryption check), test connection, and sync
+    const repoRes = await app.inject({
+      method: 'POST',
+      url: '/api/repositories',
+      headers: authHeaders,
+      payload: {
+        project_id: project.id,
+        name: 'SCMS Local Repo',
+        repo_url: localRepoPath,
+        branch: 'main',
+        auth_type: 'none',
+        author_emails: 'annop@company.local',
+      },
+    });
+    assert.equal(repoRes.statusCode, 201);
+    const repo = repoRes.json();
+    assert.equal(repo.encrypted_token, undefined);
+
+    const testConnRes = await app.inject({
+      method: 'POST',
+      url: `/api/repositories/${repo.id}/test-connection`,
+      headers: authHeaders,
+    });
+    assert.equal(testConnRes.statusCode, 200);
+    assert.equal(testConnRes.json().ok, true);
+
+    const syncRes1 = await app.inject({
+      method: 'POST',
+      url: `/api/repositories/${repo.id}/sync`,
+      headers: authHeaders,
+      payload: { since_days: 30 },
+    });
+    assert.equal(syncRes1.statusCode, 200);
+    assert.equal(syncRes1.json().commits_fetched, 2); // Only annop@company.local's 2 commits
+
+    // Re-sync must not duplicate commits
+    const syncRes2 = await app.inject({
+      method: 'POST',
+      url: `/api/repositories/${repo.id}/sync`,
+      headers: authHeaders,
+      payload: { since_days: 30 },
+    });
+    assert.equal(syncRes2.statusCode, 200);
+    assert.equal(syncRes2.json().commits_fetched, 0);
+
+    // Verify sanitized commit body
+    const itemsAfterSync = (
+      await app.inject({ method: 'GET', url: '/api/work-items?source_type=git', headers: authHeaders })
+    ).json().items;
+    assert.equal(itemsAfterSync.length, 2);
+    assert.ok(!JSON.stringify(itemsAfterSync).includes('secret1234567890'));
+
+    // 6. AI Chat: Multi-item LOG_WORK (1 synonym reuse -> bugfix, 1 new category)
+    const chatLogRes = await app.inject({
+      method: 'POST',
+      url: '/api/ai/chat',
+      headers: authHeaders,
+      payload: { message: 'เช้าแก้บั๊กหน้าใบงาน SCMS บ่ายไปช่วยฝ่ายไอทีเดินสายแลน' },
+    });
+    assert.equal(chatLogRes.statusCode, 200);
+    const chatLog = chatLogRes.json();
+    assert.equal(chatLog.intent, 'LOG_WORK');
+    assert.equal(chatLog.created_items.length, 2);
+    // First item must reuse canonical 'bugfix' instead of creating 'แก้บั๊ก'
+    assert.equal(chatLog.created_items[0].category_name, 'bugfix');
+    assert.equal(chatLog.created_items[0].category_created, false);
+    // Second item creates new category
+    assert.equal(chatLog.created_items[1].category_name, 'Network / เดินสายแลน');
+    assert.equal(chatLog.created_items[1].category_created, true);
+
+    // 7. Category merge: merge new category into 'support'
+    const cats = (await app.inject({ method: 'GET', url: '/api/categories', headers: authHeaders })).json().items;
+    const netCat = cats.find((c) => c.name === 'Network / เดินสายแลน');
+    const supportCat = cats.find((c) => c.name === 'support');
+    const mergeRes = await app.inject({
+      method: 'POST',
+      url: '/api/categories/merge',
+      headers: authHeaders,
+      payload: { source_id: netCat.id, target_id: supportCat.id },
+    });
+    assert.equal(mergeRes.statusCode, 200);
+    assert.equal(mergeRes.json().moved_items, 1);
+
+    // 8. AI Chat: 2-Step QUERY with matches
+    const chatQueryRes = await app.inject({
+      method: 'POST',
+      url: '/api/ai/chat',
+      headers: authHeaders,
+      payload: { message: 'ขอสรุปงาน SCMS ทั้งหมดหน่อย' },
+    });
+    assert.equal(chatQueryRes.statusCode, 200);
+    const chatQuery = chatQueryRes.json();
+    assert.equal(chatQuery.intent, 'QUERY');
+    assert.equal(chatQuery.matched_count, 3); // 2 git + 1 manual SCMS
+
+    // 9. AI Chat: 0-match QUERY skips Step 2 Gemini call
+    const callsBeforeZero = aiCallCount;
+    const zeroQueryRes = await app.inject({
+      method: 'POST',
+      url: '/api/ai/chat',
+      headers: authHeaders,
+      payload: { message: 'สรุปงานปี 2020 ที่ไม่มีข้อมูลแน่ๆ' },
+    });
+    assert.equal(zeroQueryRes.statusCode, 200);
+    assert.equal(zeroQueryRes.json().matched_count, 0);
+    assert.equal(aiCallCount - callsBeforeZero, 1); // Only Step 1 called!
+
+    // 10. AI On-Demand Summarize
+    const sumRes = await app.inject({
+      method: 'POST',
+      url: '/api/ai/summarize',
+      headers: authHeaders,
+      payload: { project_id: project.id, tone: 'line' },
+    });
+    assert.equal(sumRes.statusCode, 200);
+    assert.equal(sumRes.json().item_count, 3);
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
