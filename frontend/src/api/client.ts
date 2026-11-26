@@ -25,7 +25,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-  const res = await fetch(path, {
+  const cleanPath = path.startsWith('/') ? path.slice(1) : path;
+  const res = await fetch(cleanPath, {
     ...init,
     headers,
     credentials: 'include',
