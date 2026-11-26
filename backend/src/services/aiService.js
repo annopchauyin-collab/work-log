@@ -6,6 +6,12 @@ import { sanitizeText } from '../utils/sanitize.js';
 import { listProjects, getProjectBySlug } from './projectService.js';
 import { listCategories } from './categoryService.js';
 import { listWorkItems, createWorkItem } from './workItemService.js';
+import {
+  buildChatQuerySystemInstruction,
+  buildSummarySystemInstruction,
+  extractSystemNames,
+  formatThaiShortDate,
+} from './aiPrompts.js';
 
 function getClient(injectedClient) {
   if (injectedClient) return injectedClient;
@@ -37,15 +43,6 @@ function formatItemsForPrompt(items, maxItems = 150) {
   }));
 }
 
-const TONE_INSTRUCTIONS = {
-  executive:
-    'เขียนสรุปแบบผู้บริหาร (Executive Summary) เป็นภาษาไทย กระชับ เน้นผลลัพธ์สำคัญ ความคืบหน้าหลัก และประเด็นติดขัด (Blocker) จัดกลุ่มตามโปรเจกต์/หมวดหมู่ ใช้หัวข้อและ bullet อ่านง่าย',
-  technical:
-    'เขียนสรุปเชิงเทคนิค (Technical Report) เป็นภาษาไทย แยกตามโปรเจกต์และหมวดหมู่งาน ระบุรายละเอียดการแก้ไข/พัฒนาและสถานะของงานอย่างชัดเจน',
-  line:
-    'เขียนสรุปสำหรับส่งในแชท LINE เป็นภาษาไทย สั้น กระชับ อ่านง่ายบนมือถือ ใช้สัญลักษณ์หัวข้อย่อยชัดเจน ไม่มี Markdown ซับซ้อนเกินไป',
-};
-
 export async function summarizeWorkItems(params, { aiClient = null } = {}) {
   const items = listWorkItems({
     start_date: params.start_date,
@@ -76,12 +73,21 @@ export async function summarizeWorkItems(params, { aiClient = null } = {}) {
 
   const client = getClient(aiClient);
   const tone = params.tone || 'executive';
-  const toneGuide = TONE_INSTRUCTIONS[tone] || TONE_INSTRUCTIONS.executive;
   const compactItems = formatItemsForPrompt(items);
+  const systemNames = extractSystemNames(items);
+  const shortToday = formatThaiShortDate(new Date());
+  const rangeText =
+    dateRange.start_date || dateRange.end_date
+      ? `${dateRange.start_date || '...'} ถึง ${dateRange.end_date || '...'}`
+      : shortToday;
+
+  const systemInstruction = buildSummarySystemInstruction({
+    headerLine: `📊 สรุปความคืบหน้าการทำงาน (${rangeText})`,
+    systemNames,
+    tone,
+  });
 
   const prompt = [
-    `คุณเป็นผู้ช่วยสรุปรายงานการทำงานประจำวัน (Worklog Hub)`,
-    `คำสั่งรูปแบบ: ${toneGuide}`,
     `ช่วงวันที่: ${dateRange.start_date || 'ทั้งหมด'} ถึง ${dateRange.end_date || 'ทั้งหมด'} (จำนวน ${items.length} รายการ)`,
     `หมายเหตุ: รายการที่ is_pinned = true คืองานสำคัญ ให้เน้นเป็นพิเศษ`,
     `ข้อมูลงาน (JSON):`,
@@ -91,6 +97,9 @@ export async function summarizeWorkItems(params, { aiClient = null } = {}) {
   const response = await client.models.generateContent({
     model: env.geminiModel,
     contents: prompt,
+    config: {
+      systemInstruction,
+    },
   });
 
   return {
@@ -295,15 +304,14 @@ ${sanitizeText(message)}
   }
 
   const compactItems = formatItemsForPrompt(matched, 150);
-  const styleNote =
-    appliedFilters.output_style && appliedFilters.output_style !== 'default'
-      ? TONE_INSTRUCTIONS[appliedFilters.output_style] || ''
-      : 'ตอบเป็นภาษาไทยที่ชัดเจน กระชับ อ่านง่าย จัดหมวดหมู่ให้เรียบร้อย';
+  const systemNames = extractSystemNames(matched);
+  const systemInstruction = buildChatQuerySystemInstruction({
+    systemNames,
+    outputStyle: appliedFilters.output_style || 'default',
+  });
 
   const step2Prompt = [
-    `คุณเป็นผู้ช่วยตอบคำถามจากฐานข้อมูลการทำงาน (Worklog Hub)`,
     `คำถามของผู้ใช้: ${sanitizeText(message)}`,
-    `แนวทางการตอบ: ${styleNote}`,
     `พบข้อมูลทั้งหมด ${matched.length} รายการ (รายการที่ is_pinned = true คืองานสำคัญ):`,
     JSON.stringify(compactItems),
   ].join('\n\n');
@@ -311,6 +319,9 @@ ${sanitizeText(message)}
   const step2Res = await client.models.generateContent({
     model: env.geminiModel,
     contents: step2Prompt,
+    config: {
+      systemInstruction,
+    },
   });
 
   return {

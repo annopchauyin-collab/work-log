@@ -4,6 +4,11 @@ import { getDb } from '../db/index.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { listWorkItems } from './workItemService.js';
 import { syncAllRepositories } from './gitSyncService.js';
+import {
+  buildSummarySystemInstruction,
+  extractSystemNames,
+  formatThaiShortDate,
+} from './aiPrompts.js';
 
 const FALLBACK_MODELS = Array.from(
   new Set([
@@ -16,13 +21,6 @@ const FALLBACK_MODELS = Array.from(
 
 function formatIsoDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function formatThaiShortDate(d) {
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const year = d.getFullYear() + 543;
-  return `${day}/${month}/${year}`;
 }
 
 async function generateContentWithFallback(ai, params, timeoutMs = env.geminiTimeoutMs) {
@@ -112,8 +110,9 @@ function buildSystemGroupedPrompt(items) {
     const systemName = item.project_name || 'งานทั่วไป';
     if (!grouped.has(systemName)) grouped.set(systemName, []);
     const timePart = item.work_time ? ` ${item.work_time}` : '';
+    const pinnedTag = item.is_pinned ? '[งานสำคัญ] ' : '';
     const line = [
-      `- [${item.work_date}${timePart}] (${item.source_type}/${item.category_name}) ${sanitizeText(item.title)}`,
+      `- ${pinnedTag}[${item.work_date}${timePart}] (${item.source_type}/${item.category_name}) ${sanitizeText(item.title)}`,
       item.summary ? `  รายละเอียด: ${sanitizeText(item.summary)}` : null,
     ]
       .filter(Boolean)
@@ -207,38 +206,19 @@ export async function runWeeklyDigest({
 
   const ai = aiClient || new GoogleGenAI({ apiKey: env.geminiApiKey });
   const prompt = buildSystemGroupedPrompt(items);
-  const systemNames = Array.from(new Set(items.map((it) => it.project_name || 'งานทั่วไป')));
+  const systemNames = extractSystemNames(items);
+  const systemInstruction = buildSummarySystemInstruction({
+    headerLine: `📊 สรุปความคืบหน้าประจำสัปดาห์ (${shortDate})`,
+    systemNames,
+    tone: 'line',
+  });
 
   console.log(`\nกำลังประมวลผลสรุปงานประจำสัปดาห์ (${items.length} รายการ) ด้วย AI...\n`);
 
   const { response, modelUsed } = await generateContentWithFallback(ai, {
     contents: `วันที่สรุป: ${shortDate}\n\nข้อมูลรายการงานรอบ ${sinceDays} วัน (${startDate} ถึง ${endDate}) จัดกลุ่มตามชื่อระบบแล้ว:\n${prompt}`,
     config: {
-      systemInstruction: `
-คุณคือผู้ช่วยสรุปรายงานการพัฒนาระบบประจำสัปดาห์ เพื่อส่งเข้าห้อง Telegram ของผู้บริหาร
-รูปแบบและข้อกำหนดที่สำคัญมาก:
-1. วันที่: ใช้รูปแบบย่อ (${shortDate}) ในหัวข้อหลัก เช่น:
-   📊 สรุปความคืบหน้าประจำสัปดาห์ (${shortDate})
-
-2. การแบ่งหัวข้อระบบ (สำคัญที่สุด):
-   - ห้ามตั้งชื่อระบบย่อยขึ้นมาเองเด็ดขาด! (เช่น ห้ามแยกเป็น ระบบบริการและงานซ่อม, ระบบคลัง ฯลฯ)
-   - ให้ใช้เฉพาะชื่อระบบตามหัวข้อ "=== ... ===" ที่ส่งให้ในข้อมูลเท่านั้น ได้แก่: ${systemNames.join(', ')}
-   - ระบบใดไม่มีข้อมูลในสัปดาห์นั้น ไม่ต้องแสดงหัวข้อระบบนั้น
-   - รูปแบบรายการ: ลำดับเป็นข้อตัวเลขตามระบบ และข้อย่อยด้วยขีด (-) เช่น:
-     1. ระบบ SCMS
-        - [หัวข้องาน]: [อธิบายว่าทำอะไรไปบ้างอย่างชัดเจน กระชับ เข้าใจง่ายใน 1 บรรทัด]
-        - [หัวข้องาน]: [อธิบายว่าทำอะไรไปบ้างอย่างชัดเจน กระชับ เข้าใจง่ายใน 1 บรรทัด]
-     2. ระบบ EQM
-        - [หัวข้องาน]: [อธิบายว่าทำอะไรไปบ้างอย่างชัดเจน กระชับ เข้าใจง่ายใน 1 บรรทัด]
-
-3. กฎเหล็กด้านภาษาและเนื้อหา:
-   - ห้ามมีคำอธิบายในวงเล็บต่อท้ายชื่อระบบ (ให้เขียนแค่ชื่อระบบตามที่กำหนดเท่านั้น)
-   - ห้ามใส่วงเล็บภาษาอังกฤษประกอบคำไทย (เช่น ห้ามมีคำว่า (Approval Workflow), (Purchase), (Stock Request) ฯลฯ ให้เขียนเป็นคำไทยที่เข้าใจง่ายโดยตรง)
-   - ในแต่ละข้อย่อย "- [หัวข้องาน]: [รายละเอียด]" ให้อธิบายว่าได้พัฒนาหรือปรับปรุงอะไรไปบ้างให้ครบประเด็นสำคัญ ใช้ภาษาธุรกิจที่ผู้บริหารอ่านเข้าใจทันที
-
-4. ปิดท้ายด้วย:
-   ภาพรวม: [สรุปภาพรวมสั้นๆ 1-2 บรรทัด]
-`.trim(),
+      systemInstruction,
     },
   });
 
