@@ -23,6 +23,23 @@ function getClient(injectedClient) {
   return new GoogleGenAI({ apiKey: env.geminiApiKey });
 }
 
+const HIGH_PRIORITY_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const LOW_PRIORITY_MODELS = ['gemini-3.5-flash-lite'];
+
+async function generateWithModels(client, models, params) {
+  let lastError = null;
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    try {
+      return await client.models.generateContent({ ...params, model });
+    } catch (err) {
+      lastError = err;
+      if (i === models.length - 1) throw lastError;
+    }
+  }
+  throw lastError;
+}
+
 function getTodayIso() {
   const now = new Date();
   const y = now.getFullYear();
@@ -94,8 +111,7 @@ export async function summarizeWorkItems(params, { aiClient = null } = {}) {
     JSON.stringify(compactItems),
   ].join('\n\n');
 
-  const response = await client.models.generateContent({
-    model: env.geminiModel,
+  const response = await generateWithModels(client, HIGH_PRIORITY_MODELS, {
     contents: prompt,
     config: {
       systemInstruction,
@@ -203,8 +219,7 @@ ${categoryListText}
 ${sanitizeText(message)}
 """`;
 
-  const step1Res = await client.models.generateContent({
-    model: env.geminiModel,
+  const step1Res = await generateWithModels(client, LOW_PRIORITY_MODELS, {
     contents: step1Prompt,
     config: {
       responseMimeType: 'application/json',
@@ -316,8 +331,7 @@ ${sanitizeText(message)}
     JSON.stringify(compactItems),
   ].join('\n\n');
 
-  const step2Res = await client.models.generateContent({
-    model: env.geminiModel,
+  const step2Res = await generateWithModels(client, HIGH_PRIORITY_MODELS, {
     contents: step2Prompt,
     config: {
       systemInstruction,
