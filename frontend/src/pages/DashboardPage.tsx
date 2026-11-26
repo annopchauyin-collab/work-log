@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { GitBranch, Loader2, Plus, RefreshCw } from 'lucide-react';
+import { Bot, GitBranch, ListTodo, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
 import type { Category, Project, WorkItem, WorkItemFilters, WorkItemStatus } from '../types';
 import { FilterBar } from '../components/FilterBar';
@@ -51,6 +51,7 @@ export const DashboardPage: React.FC = () => {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [mobileView, setMobileView] = useState<'timeline' | 'chat'>('timeline');
   const autoSyncTriggeredRef = useRef(false);
 
   const loadMeta = useCallback(async () => {
@@ -175,8 +176,36 @@ export const DashboardPage: React.FC = () => {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      <div className="lg:col-span-8 space-y-4">
+    <div className="space-y-4">
+      <div className="lg:hidden grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-xl">
+        <button
+          type="button"
+          onClick={() => setMobileView('timeline')}
+          className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition ${
+            mobileView === 'timeline'
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600'
+          }`}
+        >
+          <ListTodo className="w-4 h-4" />
+          Timeline ({items.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileView('chat')}
+          className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition ${
+            mobileView === 'chat'
+              ? 'bg-white text-indigo-600 shadow-sm'
+              : 'text-slate-600'
+          }`}
+        >
+          <Bot className="w-4 h-4" />
+          AI Chat
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className={`lg:col-span-8 space-y-4 ${mobileView === 'timeline' ? 'block' : 'hidden lg:block'}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-lg font-bold text-slate-900">Worklog Timeline</h1>
@@ -281,7 +310,7 @@ export const DashboardPage: React.FC = () => {
         )}
       </div>
 
-      <div className="lg:col-span-4">
+      <div className={`lg:col-span-4 ${mobileView === 'chat' ? 'block' : 'hidden lg:block'}`}>
         <AiChatPanel
           onWorkLogged={() => {
             loadMeta().catch(() => {});
@@ -293,6 +322,7 @@ export const DashboardPage: React.FC = () => {
           }}
           onUndoDeleteItem={handleUndoFromChat}
         />
+      </div>
       </div>
 
       <WorkItemModal

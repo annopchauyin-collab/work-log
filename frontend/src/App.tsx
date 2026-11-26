@@ -38,22 +38,22 @@ export function App() {
     return <LoginPage onSuccess={(u) => setUsername(u)} />;
   }
 
-  const navItems: Array<{ key: Tab; label: string; icon: React.ReactNode }> = [
-    { key: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { key: 'repositories', label: 'Git Repos', icon: <GitBranch className="w-4 h-4" /> },
-    { key: 'projects', label: 'โปรเจกต์ & หัวข้อ', icon: <FolderKanban className="w-4 h-4" /> },
+  const navItems: Array<{ key: Tab; label: string; shortLabel: string; icon: React.ReactNode }> = [
+    { key: 'dashboard', label: 'Dashboard', shortLabel: 'Timeline', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { key: 'repositories', label: 'Git Repos', shortLabel: 'Git Repos', icon: <GitBranch className="w-4 h-4" /> },
+    { key: 'projects', label: 'โปรเจกต์ & หัวข้อ', shortLabel: 'โปรเจกต์', icon: <FolderKanban className="w-4 h-4" /> },
   ];
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 pt-[env(safe-area-inset-top)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             <span className="font-bold text-slate-900 tracking-tight text-base">
               Worklog <span className="text-indigo-600">Hub</span>
             </span>
 
-            <nav className="flex items-center gap-1">
+            <nav className="hidden sm:flex items-center gap-1">
               {navItems.map((n) => (
                 <button
                   key={n.key}
@@ -66,7 +66,7 @@ export function App() {
                   }`}
                 >
                   {n.icon}
-                  <span className="hidden sm:inline">{n.label}</span>
+                  <span>{n.label}</span>
                 </button>
               ))}
             </nav>
@@ -77,7 +77,7 @@ export function App() {
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              className="inline-flex items-center gap-1 px-3 py-2 sm:px-2.5 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
               <LogOut className="w-3.5 h-3.5" /> ออก
             </button>
@@ -85,11 +85,29 @@ export function App() {
         </div>
       </header>
 
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 pb-24 sm:py-6 flex-1">
         {tab === 'dashboard' && <DashboardPage />}
         {tab === 'repositories' && <RepositoriesPage />}
         {tab === 'projects' && <ProjectsPage />}
       </main>
+
+      <nav className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
+        <div className="grid grid-cols-3 h-14">
+          {navItems.map((n) => (
+            <button
+              key={n.key}
+              type="button"
+              onClick={() => setTab(n.key)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition ${
+                tab === n.key ? 'text-indigo-600' : 'text-slate-500'
+              }`}
+            >
+              {n.icon}
+              <span>{n.shortLabel}</span>
+            </button>
+          ))}
+        </div>
+      </nav>
     </div>
   );
 }

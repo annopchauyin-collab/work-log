@@ -136,7 +136,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col h-[540px] lg:h-[calc(100vh-140px)] lg:sticky lg:top-6">
+    <div className="bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col h-[calc(100dvh-220px)] min-h-[380px] lg:h-[calc(100dvh-140px)] lg:sticky lg:top-6">
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">

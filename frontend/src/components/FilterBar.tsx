@@ -60,14 +60,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-        <div className="flex items-center gap-1.5 lg:col-span-2">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 lg:col-span-2">
           <input
             type="date"
             value={filters.start_date}
             onChange={(e) => set('start_date', e.target.value)}
             className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
-          <span className="text-slate-400 text-xs">ถึง</span>
+          <span className="text-slate-400 text-xs text-center">ถึง</span>
           <input
             type="date"
             value={filters.end_date}

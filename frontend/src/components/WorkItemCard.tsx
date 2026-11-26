@@ -137,7 +137,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
             type="button"
             title={item.is_pinned ? 'เลิกปักหมุด' : 'ปักหมุดงานสำคัญ'}
             onClick={() => onTogglePin(item)}
-            className={`p-1.5 rounded-lg transition ${
+            className={`p-2 sm:p-1.5 rounded-lg transition ${
               item.is_pinned
                 ? 'bg-amber-100 text-amber-600'
                 : 'text-slate-400 hover:text-amber-600 hover:bg-slate-100'
@@ -149,7 +149,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
             type="button"
             title="แก้ไข"
             onClick={() => onEdit(item)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100 transition"
+            className="p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100 transition"
           >
             <Edit3 className="w-4 h-4" />
           </button>
@@ -157,7 +157,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
             type="button"
             title="ลบ"
             onClick={() => onDelete(item)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+            className="p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
           >
             <Trash2 className="w-4 h-4" />
           </button>
