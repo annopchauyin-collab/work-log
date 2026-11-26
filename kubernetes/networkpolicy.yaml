@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: worklog-hub-netpol
+  namespace: tj-apps
+  labels:
+    app: worklog-hub
+    tier: security
+spec:
+  podSelector:
+    matchLabels:
+      app: worklog-hub
+  policyTypes:
+    - Egress
+  egress:
+    # อนุญาตให้เชื่อมต่อ HTTPS (443) ออกอินเทอร์เน็ตสำหรับ Git Sync, Gemini API และ Telegram Bot API
+    # บล็อกการเข้าถึง Private LAN / Cluster IPs อื่นๆ
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
