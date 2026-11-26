@@ -13,7 +13,7 @@ metadata:
     tier: cron
     job: weekly-digest
 spec:
-  schedule: "0 18 * * 5" # ทุกวันศุกร์ เวลา 18:00 น. (ปรับได้ตามต้องการ)
+  schedule: "30 17 * * 6" # ทุกวันศุกร์ เวลา 18:00 น. (ปรับได้ตามต้องการ)
   timeZone: "Asia/Bangkok"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
