@@ -179,7 +179,7 @@ export async function runWeeklyDigest({
 } = {}) {
   if (syncFirst) {
     try {
-      await syncAllRepositories({ since_days: sinceDays });
+      await syncAllRepositories({ sinceDays });
     } catch (err) {
       console.warn(`[Sync] เตือน: syncAllRepositories มีข้อผิดพลาด: ${err.message}`);
     }
