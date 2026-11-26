@@ -8,6 +8,7 @@ const BASE_SELECT = `
     wi.id,
     wi.project_id,
     wi.work_date,
+    wi.started_date,
     wi.work_time,
     wi.source_type,
     wi.source_ref,
@@ -137,6 +138,13 @@ function formatCurrentLocalTime() {
   ].join(':');
 }
 
+function normalizeStartedDate(startedDate, workDate) {
+  if (!startedDate) return null;
+  const s = String(startedDate).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  return workDate && s > workDate ? workDate : s;
+}
+
 function normalizeWorkTime(workTime) {
   if (!workTime) return null;
   const trimmed = String(workTime).trim();
@@ -148,6 +156,7 @@ function normalizeWorkTime(workTime) {
 export function createWorkItem({
   project_id = null,
   work_date,
+  started_date = null,
   work_time = null,
   source_type = 'manual',
   source_ref = null,
@@ -169,15 +178,17 @@ export function createWorkItem({
 
   const finalRef = source_ref || `manual:${crypto.randomUUID()}`;
   const finalWorkTime = normalizeWorkTime(work_time) || formatCurrentLocalTime();
+  const finalStartedDate = normalizeStartedDate(started_date, work_date);
   const info = db
     .prepare(
       `INSERT INTO work_items
-         (project_id, work_date, work_time, source_type, source_ref, category_id, title, summary, technical_detail, status, is_pinned)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (project_id, work_date, started_date, work_time, source_type, source_ref, category_id, title, summary, technical_detail, status, is_pinned)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       project_id ? Number(project_id) : null,
       work_date,
+      finalStartedDate,
       finalWorkTime,
       source_type,
       finalRef,
@@ -214,6 +225,7 @@ export function updateWorkItem(id, data) {
     `UPDATE work_items
      SET project_id = ?,
          work_date = ?,
+         started_date = ?,
          work_time = ?,
          category_id = ?,
          title = ?,
@@ -226,6 +238,9 @@ export function updateWorkItem(id, data) {
   ).run(
     data.project_id !== undefined ? (data.project_id ? Number(data.project_id) : null) : existing.project_id,
     data.work_date !== undefined ? data.work_date : existing.work_date,
+    data.started_date !== undefined
+      ? normalizeStartedDate(data.started_date, data.work_date !== undefined ? data.work_date : existing.work_date)
+      : existing.started_date,
     data.work_time !== undefined ? normalizeWorkTime(data.work_time) : existing.work_time,
     nextCategoryId,
     data.title !== undefined ? sanitizeText(data.title).trim().slice(0, 255) : existing.title,

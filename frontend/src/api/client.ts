@@ -2,12 +2,14 @@ import type {
   AiChatHistoryItem,
   AiChatResponse,
   AiSummarizeResponse,
+  AnalyticsOverview,
   Category,
   GitRepository,
   Project,
   SyncLog,
   WorkItem,
   WorkItemFilters,
+  WorkCalendarResponse,
 } from '../types';
 
 export class ApiError extends Error {
@@ -167,6 +169,8 @@ export const api = {
   createWorkItem: (payload: {
     project_id?: number | null;
     work_date: string;
+    started_date?: string | null;
+    work_time?: string | null;
     category_id?: number | null;
     category_name?: string;
     title: string;
@@ -213,4 +217,34 @@ export const api = {
     request<{ cleared: boolean }>('/api/ai/chat/history', {
       method: 'DELETE',
     }),
+
+  // Analytics & Hybrid Work Calendar
+  getAnalyticsOverview: (params: {
+    start_date?: string;
+    end_date?: string;
+    project_id?: number;
+    heatmap_days?: number;
+  } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.start_date) sp.set('start_date', params.start_date);
+    if (params.end_date) sp.set('end_date', params.end_date);
+    if (params.project_id) sp.set('project_id', String(params.project_id));
+    if (params.heatmap_days) sp.set('heatmap_days', String(params.heatmap_days));
+    const qs = sp.toString();
+    return request<AnalyticsOverview>(`/api/analytics/overview${qs ? `?${qs}` : ''}`);
+  },
+  getWorkCalendar: (params: {
+    month?: string;
+    project_id?: number;
+    auto_span?: boolean;
+    max_span_days?: number;
+  } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.month) sp.set('month', params.month);
+    if (params.project_id) sp.set('project_id', String(params.project_id));
+    if (params.auto_span !== undefined) sp.set('auto_span', String(params.auto_span));
+    if (params.max_span_days) sp.set('max_span_days', String(params.max_span_days));
+    const qs = sp.toString();
+    return request<WorkCalendarResponse>(`/api/analytics/calendar${qs ? `?${qs}` : ''}`);
+  },
 };

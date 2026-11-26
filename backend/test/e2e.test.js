@@ -414,3 +414,124 @@ test('Legacy database without work_time column migrates cleanly', async () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Analytics Overview & Hybrid Work Calendar (Option C, 7-working-day cap)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-analytics-test-'));
+  const dbPath = path.join(tmpDir, 'analytics.db');
+  const app = await buildApp({ dbPath, logger: false });
+
+  try {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: process.env.AUTH_PASSWORD || 'admin1234' },
+    });
+    const { token } = loginRes.json();
+    const authHeaders = { authorization: `Bearer ${token}` };
+
+    const proj = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/projects',
+        headers: authHeaders,
+        payload: { name: 'Sales Portal', slug: 'sales-portal', color: '#10B981' },
+      })
+    ).json();
+
+    // Friday Nov 6, 2026: previous work item
+    await app.inject({
+      method: 'POST',
+      url: '/api/work-items',
+      headers: authHeaders,
+      payload: {
+        project_id: proj.id,
+        work_date: '2026-11-06',
+        category_name: 'feature',
+        title: 'Setup Sales DB',
+      },
+    });
+
+    // Wednesday Nov 11, 2026: no started_date -> Auto-Span should cover Mon Nov 9, Tue Nov 10, Wed Nov 11 (skipping Sat 7 & Sun 8)
+    const autoItem = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/work-items',
+        headers: authHeaders,
+        payload: {
+          project_id: proj.id,
+          work_date: '2026-11-11',
+          category_name: 'feature',
+          title: 'สร้างเมนูขาย',
+        },
+      })
+    ).json().item;
+
+    // Thursday Nov 26, 2026: 11 working days after Nov 11 -> must be capped at 7 working days (Nov 18..26 skipping Sat 21 & Sun 22)
+    await app.inject({
+      method: 'POST',
+      url: '/api/work-items',
+      headers: authHeaders,
+      payload: {
+        project_id: proj.id,
+        work_date: '2026-11-26',
+        category_name: 'bugfix',
+        title: 'Long gap task capped at 7 working days',
+      },
+    });
+
+    // Test calendar with auto_span=true
+    const calOn = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/analytics/calendar?month=2026-11&auto_span=true&max_span_days=7',
+        headers: authHeaders,
+      })
+    ).json();
+
+    const salesItem = calOn.items.find((i) => i.id === autoItem.id);
+    assert.equal(salesItem.span_mode, 'estimated');
+    assert.equal(salesItem.effective_start, '2026-11-09');
+    assert.equal(salesItem.effective_end, '2026-11-11');
+    assert.equal(salesItem.working_days_count, 3);
+
+    const cappedItem = calOn.items.find((i) => i.title === 'Long gap task capped at 7 working days');
+    assert.equal(cappedItem.span_mode, 'estimated');
+    assert.equal(cappedItem.working_days_count, 7);
+
+    // Explicit started_date override
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/work-items/${autoItem.id}`,
+      headers: authHeaders,
+      payload: { started_date: '2026-11-10' },
+    });
+
+    const calExplicit = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/analytics/calendar?month=2026-11&auto_span=true&max_span_days=7',
+        headers: authHeaders,
+      })
+    ).json();
+    const updatedSales = calExplicit.items.find((i) => i.id === autoItem.id);
+    assert.equal(updatedSales.span_mode, 'explicit');
+    assert.equal(updatedSales.effective_start, '2026-11-10');
+    assert.equal(updatedSales.working_days_count, 2);
+
+    // Overview KPIs & Heatmap
+    const ov = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/analytics/overview?start_date=2026-11-01&end_date=2026-11-30',
+        headers: authHeaders,
+      })
+    ).json();
+    assert.equal(ov.kpis.total_items, 3);
+    assert.equal(ov.kpis.active_days, 3);
+    assert.equal(ov.by_project[0].project_name, 'Sales Portal');
+    assert.ok(Array.isArray(ov.heatmap) && ov.heatmap.length >= 180);
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

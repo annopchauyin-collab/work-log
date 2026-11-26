@@ -64,6 +64,7 @@ export function initDatabase(dbPath) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER,
       work_date TEXT NOT NULL,
+      started_date TEXT,
       work_time TEXT,
       source_type TEXT NOT NULL CHECK (source_type IN ('git', 'manual')),
       source_ref TEXT NOT NULL UNIQUE,
@@ -124,6 +125,10 @@ export function initDatabase(dbPath) {
   if (!workItemCols.some((c) => c.name === 'work_time')) {
     db.exec('ALTER TABLE work_items ADD COLUMN work_time TEXT;');
   }
+  if (!workItemCols.some((c) => c.name === 'started_date')) {
+    db.exec('ALTER TABLE work_items ADD COLUMN started_date TEXT;');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_started_date ON work_items(started_date);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_date_time ON work_items(work_date DESC, work_time DESC, id DESC);');
 
   const insertCat = db.prepare(

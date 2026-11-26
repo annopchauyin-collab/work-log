@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { FolderKanban, GitBranch, LayoutDashboard, Loader2, LogOut } from 'lucide-react';
+import { BarChart3, FolderKanban, GitBranch, LayoutDashboard, Loader2, LogOut } from 'lucide-react';
 import { api } from './api/client';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { ProjectsPage } from './pages/ProjectsPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 
-type Tab = 'dashboard' | 'repositories' | 'projects';
+type Tab = 'dashboard' | 'analytics' | 'repositories' | 'projects';
 
 export function App() {
   const [authChecked, setAuthChecked] = useState(false);
@@ -40,6 +41,7 @@ export function App() {
 
   const navItems: Array<{ key: Tab; label: string; shortLabel: string; icon: React.ReactNode }> = [
     { key: 'dashboard', label: 'Dashboard', shortLabel: 'Timeline', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { key: 'analytics', label: 'Analytics & ปฏิทิน', shortLabel: 'ปฏิทิน', icon: <BarChart3 className="w-4 h-4" /> },
     { key: 'repositories', label: 'Git Repos', shortLabel: 'Git Repos', icon: <GitBranch className="w-4 h-4" /> },
     { key: 'projects', label: 'โปรเจกต์ & หัวข้อ', shortLabel: 'โปรเจกต์', icon: <FolderKanban className="w-4 h-4" /> },
   ];
@@ -87,12 +89,13 @@ export function App() {
 
       <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 pb-24 sm:py-6 flex-1">
         {tab === 'dashboard' && <DashboardPage />}
+        {tab === 'analytics' && <AnalyticsPage />}
         {tab === 'repositories' && <RepositoriesPage />}
         {tab === 'projects' && <ProjectsPage />}
       </main>
 
       <nav className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
-        <div className="grid grid-cols-3 h-14">
+        <div className="grid grid-cols-4 h-14">
           {navItems.map((n) => (
             <button
               key={n.key}

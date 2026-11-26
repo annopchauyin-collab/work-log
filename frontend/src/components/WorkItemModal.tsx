@@ -12,6 +12,7 @@ interface WorkItemModalProps {
     id?: number;
     project_id: number | null;
     work_date: string;
+    started_date?: string | null;
     work_time?: string | null;
     category_id?: number | null;
     category_name?: string;
@@ -41,6 +42,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
   onSave,
 }) => {
   const [workDate, setWorkDate] = useState(todayIso());
+  const [startedDate, setStartedDate] = useState('');
   const [workTime, setWorkTime] = useState(nowTime());
   const [projectId, setProjectId] = useState('');
   const [categoryMode, setCategoryMode] = useState<'existing' | 'new'>('existing');
@@ -58,6 +60,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
     setError('');
     if (editingItem) {
       setWorkDate(editingItem.work_date);
+      setStartedDate(editingItem.started_date || '');
       setWorkTime(editingItem.work_time ? editingItem.work_time.slice(0, 5) : '');
       setProjectId(editingItem.project_id ? String(editingItem.project_id) : '');
       setCategoryMode('existing');
@@ -69,6 +72,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
       setIsPinned(editingItem.is_pinned);
     } else {
       setWorkDate(todayIso());
+      setStartedDate('');
       setWorkTime(nowTime());
       setProjectId('');
       setCategoryMode('existing');
@@ -101,6 +105,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
         id: editingItem?.id,
         project_id: projectId ? Number(projectId) : null,
         work_date: workDate,
+        started_date: startedDate || null,
         work_time: workTime || null,
         category_id: categoryMode === 'existing' && categoryId ? Number(categoryId) : null,
         category_name: categoryMode === 'new' ? newCategoryName.trim() : undefined,
@@ -140,9 +145,20 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">วันที่ทำงาน</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">วันเริ่มทำ (ไม่บังคับ)</label>
+              <input
+                type="date"
+                max={workDate}
+                value={startedDate}
+                onChange={(e) => setStartedDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">วันที่ทำงาน / เสร็จสิ้น</label>
               <input
                 type="date"
                 required
@@ -151,6 +167,9 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">เวลา</label>

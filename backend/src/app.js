@@ -15,6 +15,7 @@ import { categoryRoutes } from './routes/categories.js';
 import { repositoryRoutes } from './routes/repositories.js';
 import { workItemRoutes } from './routes/workItems.js';
 import { aiRoutes } from './routes/ai.js';
+import { analyticsRoutes } from './routes/analytics.js';
 
 const PUBLIC_API_PATHS = new Set(['/api/health', '/api/auth/login', '/api/auth/logout']);
 
@@ -63,6 +64,7 @@ export async function buildApp(options = {}) {
   await fastify.register(repositoryRoutes);
   await fastify.register(workItemRoutes);
   await fastify.register(aiRoutes, { aiClient: options.aiClient });
+  await fastify.register(analyticsRoutes);
 
   // Serve built frontend in production (single-container deployment)
   const staticDir = options.staticDir || env.staticDir;

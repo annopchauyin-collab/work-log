@@ -57,6 +57,7 @@ export interface WorkItem {
   project_slug?: string | null;
   project_color?: string | null;
   work_date: string;
+  started_date?: string | null;
   work_time?: string | null;
   source_type: 'git' | 'manual';
   source_ref: string;
@@ -115,4 +116,66 @@ export interface AiChatHistoryItem {
   data?: AiChatResponse | null;
   error?: boolean;
   created_at: string;
+}
+
+export interface HeatmapCell {
+  date: string;
+  count: number;
+  git_count: number;
+  manual_count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface AnalyticsOverview {
+  range: { start_date: string; end_date: string };
+  kpis: {
+    total_items: number;
+    git_count: number;
+    manual_count: number;
+    active_days: number;
+    pinned_count: number;
+    blocker_count: number;
+    top_project: string | null;
+  };
+  status_counts: { done: number; in_progress: number; blocker: number };
+  by_project: Array<{
+    project_id: number | null;
+    project_name: string;
+    project_color: string;
+    count: number;
+    git_count: number;
+    manual_count: number;
+    percentage: number;
+  }>;
+  by_category: Array<{
+    category_id: number;
+    category_name: string;
+    count: number;
+    percentage: number;
+  }>;
+  heatmap: HeatmapCell[];
+}
+
+export interface CalendarWorkItem extends WorkItem {
+  effective_start: string;
+  effective_end: string;
+  span_mode: 'exact' | 'explicit' | 'estimated';
+  working_days_count: number;
+}
+
+export interface CalendarDayBucket {
+  date: string;
+  is_weekend: boolean;
+  exact_items: CalendarWorkItem[];
+  span_items: CalendarWorkItem[];
+}
+
+export interface WorkCalendarResponse {
+  month: string;
+  month_start: string;
+  month_end: string;
+  auto_span: boolean;
+  max_span_days: number;
+  days: CalendarDayBucket[];
+  items: CalendarWorkItem[];
 }

@@ -168,7 +168,8 @@ const CHAT_STEP1_SCHEMA = {
       items: {
         type: Type.OBJECT,
         properties: {
-          work_date: { type: Type.STRING, description: 'YYYY-MM-DD' },
+          work_date: { type: Type.STRING, description: 'YYYY-MM-DD (completion or log date)' },
+          started_date: { type: Type.STRING, nullable: true, description: 'YYYY-MM-DD if user mentions when a multi-day task started, else null' },
           project_slug: { type: Type.STRING, nullable: true },
           category_name: {
             type: Type.STRING,
@@ -207,7 +208,7 @@ ${categoryListText}
 1. หากข้อความของผู้ใช้มีหลายงาน (เช่น เช้าทำอย่างหนึ่ง บ่ายทำอีกอย่างหนึ่ง) ให้แยกออกมาเป็นหลาย object ใน log_items
 2. สำหรับ category_name: **ต้องเลือกใช้ชื่อหัวข้อที่มีอยู่แล้วด้านบนให้ตรงเป๊ะก่อนเสมอ** หากงานนั้นอยู่ในกลุ่มเดียวกันหรือความหมายเดียวกัน (เช่น แก้บั๊ก -> "bugfix", พัฒนาฟีเจอร์ -> "feature", งานเซิร์ฟเวอร์/Docker/K3s -> "infra", ประชุม -> "meeting", ช่วยเหลือผู้ใช้/แก้ปัญหาทั่วไป -> "support", วางแผน/ออกแบบ -> "planning", งานเอกสาร/ธุรการ -> "admin") ห้ามสร้างหัวข้อใหม่มั่วๆ
 3. จะตั้งค่า is_new_category = true และสร้างชื่อหัวข้อใหม่ได้เฉพาะกรณีที่เป็นเรื่องใหม่จริงๆ ที่ไม่เข้ากับหัวข้อเดิมข้อใดเลยเท่านั้น
-4. แปลงคำบอกเวลา เช่น "วันนี้", "เมื่อวาน", "วันจันทร์ที่แล้ว" ให้เป็นวันที่ YYYY-MM-DD โดยอ้างอิงจากวันที่ปัจจุบัน (${today})
+4. แปลงคำบอกเวลา เช่น "วันนี้", "เมื่อวาน", "วันจันทร์ที่แล้ว" ให้เป็นวันที่ YYYY-MM-DD โดยอ้างอิงจากวันที่ปัจจุบัน (${today}) และหากผู้ใช้ระบุว่าเริ่มทำตั้งแต่วันไหน (เช่น "ทำตั้งแต่วันจันทร์ เสร็จวันนี้") ให้ใส่ started_date เป็นวันเริ่มทำด้วย
 5. จับคู่ project_slug จากรายชื่อโปรเจกต์ด้านบนเท่านั้น หากไม่ระบุให้เป็น null
 
 กฎสำหรับ intent = "QUERY":
@@ -256,9 +257,11 @@ ${sanitizeText(message)}
     for (const entry of rawItems) {
       const matchedProject = entry.project_slug ? getProjectBySlug(entry.project_slug) : null;
       const workDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.work_date || '') ? entry.work_date : today;
+      const startedDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.started_date || '') ? entry.started_date : null;
       const { item, category_created } = createWorkItem({
         project_id: matchedProject ? matchedProject.id : null,
         work_date: workDate,
+        started_date: startedDate,
         source_type: 'manual',
         source_ref: `ai_chat:${crypto.randomUUID()}`,
         category_name: entry.category_name,

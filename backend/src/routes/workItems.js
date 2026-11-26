@@ -13,6 +13,7 @@ const createWorkItemSchema = z
   .object({
     project_id: z.coerce.number().int().positive().nullable().optional(),
     work_date: z.string().regex(dateRegex, 'work_date must be YYYY-MM-DD'),
+    started_date: z.union([z.string().regex(dateRegex, 'started_date must be YYYY-MM-DD'), z.literal(''), z.null()]).optional(),
     work_time: z.string().regex(timeRegex, 'work_time must be HH:MM or HH:MM:SS').nullable().optional(),
     category_id: z.coerce.number().int().positive().nullable().optional(),
     category_name: z.string().min(1).max(100).optional(),
@@ -30,6 +31,7 @@ const createWorkItemSchema = z
 const updateWorkItemSchema = z.object({
   project_id: z.coerce.number().int().positive().nullable().optional(),
   work_date: z.string().regex(dateRegex).optional(),
+  started_date: z.union([z.string().regex(dateRegex, 'started_date must be YYYY-MM-DD'), z.literal(''), z.null()]).optional(),
   work_time: z.string().regex(timeRegex, 'work_time must be HH:MM or HH:MM:SS').nullable().optional(),
   category_id: z.coerce.number().int().positive().optional(),
   category_name: z.string().min(1).max(100).optional(),
