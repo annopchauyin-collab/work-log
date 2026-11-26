@@ -61,8 +61,8 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
         item.is_pinned ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-slate-200 hover:border-slate-300'
       }`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-3">
+        <div className="min-w-0 w-full flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-mono font-medium text-slate-500">
               {item.work_date}
@@ -132,7 +132,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center justify-end gap-1 shrink-0 border-t border-slate-100 pt-2 sm:border-t-0 sm:pt-0">
           <button
             type="button"
             title={item.is_pinned ? 'เลิกปักหมุด' : 'ปักหมุดงานสำคัญ'}
