@@ -199,12 +199,13 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
     assert.equal(syncRes2.statusCode, 200);
     assert.equal(syncRes2.json().commits_fetched, 0);
 
-    // Verify sanitized commit body
+    // Verify sanitized commit body and work_time population
     const itemsAfterSync = (
       await app.inject({ method: 'GET', url: '/api/work-items?source_type=git', headers: authHeaders })
     ).json().items;
     assert.equal(itemsAfterSync.length, 2);
     assert.ok(!JSON.stringify(itemsAfterSync).includes('secret1234567890'));
+    assert.ok(itemsAfterSync.every((it) => /^\d{2}:\d{2}:\d{2}$/.test(it.work_time || '')));
 
     // 6. AI Chat: Multi-item LOG_WORK (1 synonym reuse -> bugfix, 1 new category)
     const chatLogRes = await app.inject({
@@ -270,8 +271,96 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
     });
     assert.equal(sumRes.statusCode, 200);
     assert.equal(sumRes.json().item_count, 3);
+
+    // 11. Timeline sorting by date AND time (work_date DESC, work_time DESC)
+    const morningRes = await app.inject({
+      method: 'POST',
+      url: '/api/work-items',
+      headers: authHeaders,
+      payload: {
+        work_date: '2026-11-20',
+        work_time: '09:00',
+        category_name: 'meeting',
+        title: 'Morning standup',
+      },
+    });
+    assert.equal(morningRes.statusCode, 201);
+
+    const eveningRes = await app.inject({
+      method: 'POST',
+      url: '/api/work-items',
+      headers: authHeaders,
+      payload: {
+        work_date: '2026-11-20',
+        work_time: '17:30',
+        category_name: 'meeting',
+        title: 'Evening wrap-up',
+      },
+    });
+    assert.equal(eveningRes.statusCode, 201);
+
+    const noonRes = await app.inject({
+      method: 'POST',
+      url: '/api/work-items',
+      headers: authHeaders,
+      payload: {
+        work_date: '2026-11-20',
+        work_time: '12:15',
+        category_name: 'meeting',
+        title: 'Noon sync',
+      },
+    });
+    assert.equal(noonRes.statusCode, 201);
+
+    const sortedItems = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/work-items?start_date=2026-11-20&end_date=2026-11-20',
+        headers: authHeaders,
+      })
+    ).json().items;
+    assert.deepEqual(
+      sortedItems.map((it) => it.title),
+      ['Evening wrap-up', 'Noon sync', 'Morning standup']
+    );
   } finally {
     await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Legacy database without work_time column migrates cleanly', async () => {
+  const Database = (await import('better-sqlite3')).default;
+  const { initDatabase } = await import('../src/db/index.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-hub-legacy-'));
+  const dbPath = path.join(tmpDir, 'legacy.db');
+
+  try {
+    const legacyDb = new Database(dbPath);
+    legacyDb.exec(`
+      CREATE TABLE work_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER,
+        work_date TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        source_ref TEXT NOT NULL UNIQUE,
+        category_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT,
+        technical_detail TEXT,
+        status TEXT NOT NULL DEFAULT 'done',
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+    legacyDb.close();
+
+    const migrated = initDatabase(dbPath);
+    const cols = migrated.prepare('PRAGMA table_info(work_items)').all();
+    assert.ok(cols.some((c) => c.name === 'work_time'));
+    migrated.close();
+  } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

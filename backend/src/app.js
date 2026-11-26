@@ -6,6 +6,7 @@ import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { env } from './config/env.js';
 import { initDatabase } from './db/index.js';
+import { backfillMissingWorkTimes } from './services/gitSyncService.js';
 import { extractTokenFromRequest, verifySessionToken } from './services/authService.js';
 import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
@@ -19,6 +20,7 @@ const PUBLIC_API_PATHS = new Set(['/api/health', '/api/auth/login', '/api/auth/l
 
 export async function buildApp(options = {}) {
   initDatabase(options.dbPath || env.dbPath);
+  await backfillMissingWorkTimes().catch(() => {});
 
   const fastify = Fastify({
     logger: options.logger ?? {

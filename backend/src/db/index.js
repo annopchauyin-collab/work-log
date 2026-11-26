@@ -64,6 +64,7 @@ export function initDatabase(dbPath) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER,
       work_date TEXT NOT NULL,
+      work_time TEXT,
       source_type TEXT NOT NULL CHECK (source_type IN ('git', 'manual')),
       source_ref TEXT NOT NULL UNIQUE,
       category_id INTEGER NOT NULL,
@@ -96,6 +97,12 @@ export function initDatabase(dbPath) {
 
     CREATE INDEX IF NOT EXISTS idx_sync_logs_repo_started ON sync_logs(repository_id, started_at DESC);
   `);
+
+  const workItemCols = db.prepare('PRAGMA table_info(work_items)').all();
+  if (!workItemCols.some((c) => c.name === 'work_time')) {
+    db.exec('ALTER TABLE work_items ADD COLUMN work_time TEXT;');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_date_time ON work_items(work_date DESC, work_time DESC, id DESC);');
 
   const insertCat = db.prepare(
     'INSERT OR IGNORE INTO categories (name, is_default) VALUES (?, 1)'

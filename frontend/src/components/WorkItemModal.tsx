@@ -12,6 +12,7 @@ interface WorkItemModalProps {
     id?: number;
     project_id: number | null;
     work_date: string;
+    work_time?: string | null;
     category_id?: number | null;
     category_name?: string;
     title: string;
@@ -26,6 +27,11 @@ function todayIso() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function nowTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export const WorkItemModal: React.FC<WorkItemModalProps> = ({
   open,
   editingItem,
@@ -35,6 +41,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
   onSave,
 }) => {
   const [workDate, setWorkDate] = useState(todayIso());
+  const [workTime, setWorkTime] = useState(nowTime());
   const [projectId, setProjectId] = useState('');
   const [categoryMode, setCategoryMode] = useState<'existing' | 'new'>('existing');
   const [categoryId, setCategoryId] = useState('');
@@ -51,6 +58,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
     setError('');
     if (editingItem) {
       setWorkDate(editingItem.work_date);
+      setWorkTime(editingItem.work_time ? editingItem.work_time.slice(0, 5) : '');
       setProjectId(editingItem.project_id ? String(editingItem.project_id) : '');
       setCategoryMode('existing');
       setCategoryId(String(editingItem.category_id));
@@ -61,6 +69,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
       setIsPinned(editingItem.is_pinned);
     } else {
       setWorkDate(todayIso());
+      setWorkTime(nowTime());
       setProjectId('');
       setCategoryMode('existing');
       setCategoryId(categories[0] ? String(categories[0].id) : '');
@@ -92,6 +101,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
         id: editingItem?.id,
         project_id: projectId ? Number(projectId) : null,
         work_date: workDate,
+        work_time: workTime || null,
         category_id: categoryMode === 'existing' && categoryId ? Number(categoryId) : null,
         category_name: categoryMode === 'new' ? newCategoryName.trim() : undefined,
         title: title.trim(),
@@ -130,7 +140,7 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">วันที่ทำงาน</label>
               <input
@@ -138,6 +148,16 @@ export const WorkItemModal: React.FC<WorkItemModalProps> = ({
                 required
                 value={workDate}
                 onChange={(e) => setWorkDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">เวลา</label>
+              <input
+                type="time"
+                value={workTime}
+                onChange={(e) => setWorkTime(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>

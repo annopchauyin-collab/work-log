@@ -137,6 +137,7 @@ export const DashboardPage: React.FC = () => {
     id?: number;
     project_id: number | null;
     work_date: string;
+    work_time?: string | null;
     category_id?: number | null;
     category_name?: string;
     title: string;

@@ -7,11 +7,13 @@ import {
 } from '../services/workItemService.js';
 
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const timeRegex = /^\d{2}:\d{2}(:\d{2})?$/;
 
 const createWorkItemSchema = z
   .object({
     project_id: z.coerce.number().int().positive().nullable().optional(),
     work_date: z.string().regex(dateRegex, 'work_date must be YYYY-MM-DD'),
+    work_time: z.string().regex(timeRegex, 'work_time must be HH:MM or HH:MM:SS').nullable().optional(),
     category_id: z.coerce.number().int().positive().nullable().optional(),
     category_name: z.string().min(1).max(100).optional(),
     category: z.string().min(1).max(100).optional(),
@@ -28,6 +30,7 @@ const createWorkItemSchema = z
 const updateWorkItemSchema = z.object({
   project_id: z.coerce.number().int().positive().nullable().optional(),
   work_date: z.string().regex(dateRegex).optional(),
+  work_time: z.string().regex(timeRegex, 'work_time must be HH:MM or HH:MM:SS').nullable().optional(),
   category_id: z.coerce.number().int().positive().optional(),
   category_name: z.string().min(1).max(100).optional(),
   category: z.string().min(1).max(100).optional(),

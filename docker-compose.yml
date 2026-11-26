@@ -12,6 +12,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3001
+      TZ: "${TZ:-Asia/Bangkok}"
       DATABASE_URL: "file:/app/data/worklog.db"
       GIT_CACHE_DIR: "/app/data/git-cache"
       STATIC_DIR: "/app/frontend/dist"

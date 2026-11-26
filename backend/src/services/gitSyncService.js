@@ -113,6 +113,14 @@ function classifyCommitCategory(subject) {
   return 'feature';
 }
 
+function parseIsoDateTime(rawDate) {
+  const isoMatch = String(rawDate || '').trim().match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}:\d{2}))?/);
+  return {
+    workDate: isoMatch ? isoMatch[1] : String(rawDate || '').trim().slice(0, 10),
+    workTime: isoMatch && isoMatch[2] ? isoMatch[2] : null,
+  };
+}
+
 function parseGitLogOutput(raw) {
   if (!raw || !raw.trim()) return [];
   const records = raw.split('\x1e').filter((r) => r.trim().length > 0);
@@ -122,14 +130,84 @@ function parseGitLogOutput(raw) {
     const parts = record.split('\x1f');
     if (parts.length < 4) continue;
     const hash = parts[0].trim();
-    const workDate = parts[1].trim();
+    const rawDate = parts[1].trim();
     const subject = parts[2].trim();
     const body = (parts[3] || '').trim();
     const stat = (parts[4] || '').trim();
+    const { workDate, workTime } = parseIsoDateTime(rawDate);
     if (!hash || !workDate || !subject) continue;
-    commits.push({ hash, workDate, subject, body, stat });
+    commits.push({ hash, workDate, workTime, subject, body, stat });
   }
   return commits;
+}
+
+export async function backfillMissingWorkTimes() {
+  const db = getDb();
+  db.prepare(
+    `UPDATE work_items
+     SET work_time = time(created_at, 'localtime')
+     WHERE source_type = 'manual' AND work_time IS NULL`
+  ).run();
+
+  const missingGit = db
+    .prepare(
+      `SELECT source_ref FROM work_items
+       WHERE source_type = 'git' AND work_time IS NULL`
+    )
+    .all();
+  if (missingGit.length === 0) return 0;
+
+  const byRepo = new Map();
+  for (const row of missingGit) {
+    const match = String(row.source_ref || '').match(/^git:(\d+):([0-9a-fA-F]+)$/);
+    if (!match) continue;
+    const repoId = Number(match[1]);
+    const hash = match[2];
+    if (!byRepo.has(repoId)) byRepo.set(repoId, []);
+    byRepo.get(repoId).push(hash);
+  }
+
+  const updateStmt = db.prepare(
+    `UPDATE work_items SET work_time = ? WHERE source_ref = ? AND work_time IS NULL`
+  );
+
+  let updated = 0;
+  for (const [repoId, hashes] of byRepo.entries()) {
+    const repo = getRepositoryById(repoId);
+    const cachePath = repo?.local_cache_path || path.join(env.gitCacheDir, `repo-${repoId}.git`);
+    if (!fs.existsSync(cachePath)) continue;
+
+    for (let i = 0; i < hashes.length; i += 100) {
+      const batch = hashes.slice(i, i + 100);
+      try {
+        const { stdout } = await runGit([
+          '-C',
+          cachePath,
+          'show',
+          '-s',
+          '--format=%H%x1f%cI',
+          ...batch,
+        ]);
+        const updates = [];
+        for (const line of stdout.split('\n')) {
+          const [hash, rawDate] = line.split('\x1f');
+          if (!hash || !rawDate) continue;
+          const { workTime } = parseIsoDateTime(rawDate);
+          if (workTime) updates.push([workTime, `git:${repoId}:${hash.trim()}`]);
+        }
+        if (updates.length > 0) {
+          db.transaction((rows) => {
+            for (const [wt, ref] of rows) {
+              updated += updateStmt.run(wt, ref).changes;
+            }
+          })(updates);
+        }
+      } catch {
+        // Skip unreachable/corrupt cache during best-effort backfill
+      }
+    }
+  }
+  return updated;
 }
 
 export async function syncRepository(repoId, { sinceDays = null } = {}) {
@@ -180,9 +258,8 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
         'log',
         repo.branch,
         '--no-merges',
-        '--date=short',
         '--stat',
-        '--format=%x1e%H%x1f%cd%x1f%s%x1f%b%x1f',
+        '--format=%x1e%H%x1f%cI%x1f%s%x1f%b%x1f',
       ];
 
       if (sinceDays && Number(sinceDays) > 0) {
@@ -206,8 +283,11 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
 
       const insertStmt = db.prepare(
         `INSERT OR IGNORE INTO work_items
-           (project_id, work_date, source_type, source_ref, category_id, title, summary, technical_detail, status)
-         VALUES (?, ?, 'git', ?, ?, ?, ?, ?, 'done')`
+           (project_id, work_date, work_time, source_type, source_ref, category_id, title, summary, technical_detail, status)
+         VALUES (?, ?, ?, 'git', ?, ?, ?, ?, ?, 'done')`
+      );
+      const backfillTimeStmt = db.prepare(
+        `UPDATE work_items SET work_time = ? WHERE source_ref = ? AND work_time IS NULL`
       );
 
       let insertedCount = 0;
@@ -220,17 +300,23 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
           const cleanDetail = c.stat
             ? sanitizeText(`Commit ${c.hash.slice(0, 8)}\n${c.stat}`)
             : `Commit ${c.hash.slice(0, 8)}`;
+          const sourceRef = `git:${repo.id}:${c.hash}`;
 
           const res = insertStmt.run(
             repo.project_id,
             c.workDate,
-            `git:${repo.id}:${c.hash}`,
+            c.workTime,
+            sourceRef,
             cat.id,
             cleanTitle,
             cleanSummary,
             cleanDetail
           );
-          insertedCount += res.changes;
+          if (res.changes > 0) {
+            insertedCount += res.changes;
+          } else if (c.workTime) {
+            backfillTimeStmt.run(c.workTime, sourceRef);
+          }
         }
       });
       insertTx(commits);

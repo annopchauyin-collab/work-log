@@ -64,7 +64,10 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-mono font-medium text-slate-500">{item.work_date}</span>
+            <span className="font-mono font-medium text-slate-500">
+              {item.work_date}
+              {item.work_time ? ` ${item.work_time.slice(0, 5)}` : ''}
+            </span>
 
             {item.project_name && (
               <span

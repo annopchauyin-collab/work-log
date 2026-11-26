@@ -57,6 +57,7 @@ export interface WorkItem {
   project_slug?: string | null;
   project_color?: string | null;
   work_date: string;
+  work_time?: string | null;
   source_type: 'git' | 'manual';
   source_ref: string;
   category_id: number;
