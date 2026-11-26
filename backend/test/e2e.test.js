@@ -323,6 +323,35 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       sortedItems.map((it) => it.title),
       ['Evening wrap-up', 'Noon sync', 'Morning standup']
     );
+
+    // 12. AI Chat History persistence & clear
+    const historyRes = await app.inject({
+      method: 'GET',
+      url: '/api/ai/chat/history',
+      headers: authHeaders,
+    });
+    assert.equal(historyRes.statusCode, 200);
+    const historyItems = historyRes.json().items;
+    // 3 chat calls above (LOG_WORK, QUERY, 0-match QUERY) -> 6 messages (user + assistant each)
+    assert.equal(historyItems.length, 6);
+    assert.equal(historyItems[0].role, 'user');
+    assert.equal(historyItems[1].role, 'assistant');
+    assert.ok(historyItems[0].created_at);
+
+    const clearRes = await app.inject({
+      method: 'DELETE',
+      url: '/api/ai/chat/history',
+      headers: authHeaders,
+    });
+    assert.equal(clearRes.statusCode, 200);
+    assert.equal(clearRes.json().cleared, true);
+
+    const afterClearRes = await app.inject({
+      method: 'GET',
+      url: '/api/ai/chat/history',
+      headers: authHeaders,
+    });
+    assert.equal(afterClearRes.json().items.length, 0);
   } finally {
     await app.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

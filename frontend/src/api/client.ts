@@ -1,4 +1,5 @@
 import type {
+  AiChatHistoryItem,
   AiChatResponse,
   AiSummarizeResponse,
   Category,
@@ -204,5 +205,11 @@ export const api = {
     request<AiChatResponse>('/api/ai/chat', {
       method: 'POST',
       body: JSON.stringify({ message }),
+    }),
+  getChatHistory: (limit = 100) =>
+    request<{ items: AiChatHistoryItem[] }>(`/api/ai/chat/history?limit=${limit}`),
+  clearChatHistory: () =>
+    request<{ cleared: boolean }>('/api/ai/chat/history', {
+      method: 'DELETE',
     }),
 };

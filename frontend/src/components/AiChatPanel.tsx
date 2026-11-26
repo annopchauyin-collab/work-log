@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bot, CheckCircle2, Edit3, Loader2, Send, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { AiChatResponse, WorkItem } from '../types';
@@ -7,8 +7,27 @@ interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-  data?: AiChatResponse;
+  data?: AiChatResponse | null;
   error?: boolean;
+  created_at?: string;
+}
+
+const WELCOME_MESSAGE: ChatMessage = {
+  id: 'welcome',
+  role: 'assistant',
+  text: 'พิมพ์บอกงานที่ทำวันนี้เพื่อบันทึกทันที (รองรับหลายงานในข้อความเดียว) หรือพิมพ์ถามสรุปย้อนหลัง เช่น "สรุปงาน SCMS ย้อนหลัง 3 เดือน" ได้เลยครับ',
+};
+
+function formatChatTime(iso?: string) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('th-TH', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 interface AiChatPanelProps {
@@ -24,22 +43,59 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
 }) => {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [deletedIds, setDeletedIds] = useState<Set<number>>(new Set());
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text: 'พิมพ์บอกงานที่ทำวันนี้เพื่อบันทึกทันที (รองรับหลายงานในข้อความเดียว) หรือพิมพ์ถามสรุปย้อนหลัง เช่น "สรุปงาน SCMS ย้อนหลัง 3 เดือน" ได้เลยครับ',
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getChatHistory()
+      .then((res) => {
+        if (!active) return;
+        if (res.items && res.items.length > 0) {
+          setMessages(
+            res.items.map((m) => ({
+              id: `h-${m.id}`,
+              role: m.role,
+              text: m.text,
+              data: m.data ?? undefined,
+              error: m.error,
+              created_at: m.created_at,
+            }))
+          );
+        } else {
+          setMessages([WELCOME_MESSAGE]);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingHistory(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, sending]);
+
+  const handleClearHistory = async () => {
+    if (!window.confirm('ต้องการล้างประวัติแชตทั้งหมดใช่หรือไม่?')) return;
+    await api.clearChatHistory();
+    setMessages([WELCOME_MESSAGE]);
+  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = input.trim();
     if (!text || sending) return;
 
-    const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text };
-    setMessages((prev) => [...prev, userMsg]);
+    const nowIso = new Date().toISOString();
+    const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text, created_at: nowIso };
+    setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome'), userMsg]);
     setInput('');
     setSending(true);
 
@@ -52,6 +108,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
           role: 'assistant',
           text: res.answer_markdown,
           data: res,
+          created_at: new Date().toISOString(),
         },
       ]);
       if (res.intent === 'LOG_WORK' && res.created_items && res.created_items.length > 0) {
@@ -65,6 +122,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
           role: 'assistant',
           text: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อ AI',
           error: true,
+          created_at: new Date().toISOString(),
         },
       ]);
     } finally {
@@ -89,10 +147,27 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
             <p className="text-[11px] text-slate-500">ถามสรุปย้อนหลัง &bull; พิมพ์บันทึกงานอัตโนมัติ</p>
           </div>
         </div>
-        <Sparkles className="w-4 h-4 text-indigo-400" />
+        <div className="flex items-center gap-1.5">
+          {messages.some((m) => m.id !== 'welcome') && (
+            <button
+              type="button"
+              onClick={handleClearHistory}
+              title="ล้างประวัติแชต"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <Sparkles className="w-4 h-4 text-indigo-400" />
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {loadingHistory && (
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" /> กำลังโหลดประวัติแชต...
+          </div>
+        )}
         {messages.map((m) => (
           <div
             key={m.id}
@@ -109,6 +184,11 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
             >
               {m.text}
             </div>
+            {m.created_at && (
+              <span className="mt-0.5 px-1 text-[10px] text-slate-400">
+                {formatChatTime(m.created_at)}
+              </span>
+            )}
 
             {m.data?.intent === 'QUERY' && m.data.applied_filters && (
               <div className="mt-1.5 flex flex-wrap gap-1 max-w-[92%]">
@@ -201,6 +281,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
             กำลังประมวลผลด้วย Gemini...
           </div>
         )}
+        <div ref={bottomRef} />
       </div>
 
       <form onSubmit={handleSend} className="p-3 border-t border-slate-200 flex items-center gap-2">

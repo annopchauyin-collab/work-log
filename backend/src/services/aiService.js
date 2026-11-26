@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import { env } from '../config/env.js';
+import { getDb } from '../db/index.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { listProjects, getProjectBySlug } from './projectService.js';
 import { listCategories } from './categoryService.js';
@@ -318,4 +319,66 @@ ${sanitizeText(message)}
     applied_filters: appliedFilters,
     matched_count: matched.length,
   };
+}
+
+export function listChatMessages(limit = 100) {
+  const db = getDb();
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500);
+  const rows = db
+    .prepare(
+      `SELECT id, role, message, metadata_json, is_error, created_at
+       FROM (
+         SELECT id, role, message, metadata_json, is_error, created_at
+         FROM ai_chat_messages
+         ORDER BY id DESC
+         LIMIT ?
+       )
+       ORDER BY id ASC`
+    )
+    .all(safeLimit);
+
+  return rows.map((row) => {
+    let data = null;
+    if (row.metadata_json) {
+      try {
+        data = JSON.parse(row.metadata_json);
+      } catch {
+        data = null;
+      }
+    }
+    return {
+      id: row.id,
+      role: row.role,
+      text: row.message,
+      data,
+      error: Boolean(row.is_error),
+      created_at: row.created_at,
+    };
+  });
+}
+
+export function saveChatMessage({ role, message, data = null, is_error = false }) {
+  const db = getDb();
+  const createdAt = new Date().toISOString();
+  const metadataJson = data ? JSON.stringify(data) : null;
+  const info = db
+    .prepare(
+      `INSERT INTO ai_chat_messages (role, message, metadata_json, is_error, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(role, String(message || ''), metadataJson, is_error ? 1 : 0, createdAt);
+
+  return {
+    id: Number(info.lastInsertRowid),
+    role,
+    text: String(message || ''),
+    data,
+    error: Boolean(is_error),
+    created_at: createdAt,
+  };
+}
+
+export function clearChatMessages() {
+  const db = getDb();
+  db.prepare('DELETE FROM ai_chat_messages').run();
 }

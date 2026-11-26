@@ -96,6 +96,15 @@ export function initDatabase(dbPath) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_sync_logs_repo_started ON sync_logs(repository_id, started_at DESC);
+
+    CREATE TABLE IF NOT EXISTS ai_chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      message TEXT NOT NULL,
+      metadata_json TEXT,
+      is_error INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
 
   const workItemCols = db.prepare('PRAGMA table_info(work_items)').all();

@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { handleAiChat, summarizeWorkItems } from '../services/aiService.js';
+import {
+  clearChatMessages,
+  handleAiChat,
+  listChatMessages,
+  saveChatMessage,
+  summarizeWorkItems,
+} from '../services/aiService.js';
 
 const summarizeSchema = z.object({
   start_date: z.string().optional(),
@@ -27,11 +33,37 @@ export async function aiRoutes(fastify, opts = {}) {
     return summarizeWorkItems(parsed.data, { aiClient: opts.aiClient });
   });
 
+  fastify.get('/api/ai/chat/history', async (request) => {
+    const limit = request.query?.limit ? Number(request.query.limit) : 100;
+    return { items: listChatMessages(limit) };
+  });
+
+  fastify.delete('/api/ai/chat/history', async () => {
+    clearChatMessages();
+    return { cleared: true };
+  });
+
   fastify.post('/api/ai/chat', async (request, reply) => {
     const parsed = chatSchema.safeParse(request.body || {});
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Message is required.' });
     }
-    return handleAiChat(parsed.data.message, { aiClient: opts.aiClient });
+    saveChatMessage({ role: 'user', message: parsed.data.message });
+    try {
+      const result = await handleAiChat(parsed.data.message, { aiClient: opts.aiClient });
+      saveChatMessage({
+        role: 'assistant',
+        message: result.answer_markdown,
+        data: result,
+      });
+      return result;
+    } catch (err) {
+      saveChatMessage({
+        role: 'assistant',
+        message: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อ AI',
+        is_error: true,
+      });
+      throw err;
+    }
   });
 }

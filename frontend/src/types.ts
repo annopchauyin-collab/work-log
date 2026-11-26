@@ -107,3 +107,12 @@ export interface AiChatResponse {
   category_created?: boolean;
   categories_created?: string[];
 }
+
+export interface AiChatHistoryItem {
+  id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  data?: AiChatResponse | null;
+  error?: boolean;
+  created_at: string;
+}
