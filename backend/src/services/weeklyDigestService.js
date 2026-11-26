@@ -1,0 +1,267 @@
+import { GoogleGenAI } from '@google/genai';
+import { env } from '../config/env.js';
+import { getDb } from '../db/index.js';
+import { sanitizeText } from '../utils/sanitize.js';
+import { listWorkItems } from './workItemService.js';
+import { syncAllRepositories } from './gitSyncService.js';
+
+const FALLBACK_MODELS = Array.from(
+  new Set([
+    env.geminiModel,
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+  ].filter(Boolean))
+);
+
+function formatIsoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatThaiShortDate(d) {
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear() + 543;
+  return `${day}/${month}/${year}`;
+}
+
+async function generateContentWithFallback(ai, params, timeoutMs = env.geminiTimeoutMs) {
+  let lastError = null;
+
+  for (let i = 0; i < FALLBACK_MODELS.length; i++) {
+    const model = FALLBACK_MODELS[i];
+    console.log(`[AI] กำลังส่งข้อมูลไปยังโมเดล: ${model} (ลำดับที่ ${i + 1}/${FALLBACK_MODELS.length})...`);
+
+    try {
+      let timer;
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const timeoutErr = new Error(`Request timed out after ${timeoutMs / 1000}s on model ${model}`);
+          timeoutErr.name = 'TimeoutError';
+          reject(timeoutErr);
+        }, timeoutMs);
+      });
+
+      const response = await Promise.race([
+        ai.models.generateContent({
+          ...params,
+          model,
+        }),
+        timeoutPromise,
+      ]).finally(() => {
+        clearTimeout(timer);
+      });
+
+      console.log(`[AI] โมเดล ${model} ประมวลผลสำเร็จ`);
+      return { response, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      console.warn(`[AI เตือน] โมเดล ${model} เกิดข้อผิดพลาด (${err.name || 'Error'}: ${err.message})`);
+      if (i < FALLBACK_MODELS.length - 1) {
+        console.warn(`[AI] กำลังสลับไปยังโมเดลสำรองถัดไป: ${FALLBACK_MODELS[i + 1]}...`);
+      }
+    }
+  }
+
+  throw new Error(
+    `ทุกโมเดลใน fallback list ไม่สามารถประมวลผลได้ ล่าสุดพบข้อผิดพลาด: ${lastError?.message}`
+  );
+}
+
+export async function sendToTelegram(message) {
+  const botToken = env.telegramBotToken;
+  const chatId = env.telegramChatAdminId;
+
+  if (!botToken || !chatId) {
+    console.log(
+      '[Telegram] ไม่ได้ระบุ TELEGRAM_BOT_TOKEN หรือ TELEGRAM_CHAT_ADMIN_ID (ข้ามการส่งเข้า Telegram)'
+    );
+    return { sent: false, error: null };
+  }
+
+  try {
+    console.log('[Telegram] กำลังส่งข้อความสรุปเข้า Telegram...');
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: message,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      const errMsg = `Telegram API ${res.status}: ${errBody}`;
+      console.error(`[Telegram] เกิดข้อผิดพลาด: ${errMsg}`);
+      return { sent: false, error: errMsg };
+    }
+
+    console.log('[Telegram] ส่งข้อความสรุปเข้า Telegram สำเร็จเรียบร้อยแล้ว');
+    return { sent: true, error: null };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(`[Telegram] ส่งไม่สำเร็จ: ${errMsg}`);
+    return { sent: false, error: errMsg };
+  }
+}
+
+function buildSystemGroupedPrompt(items) {
+  const grouped = new Map();
+  for (const item of items) {
+    const systemName = item.project_name || 'งานทั่วไป';
+    if (!grouped.has(systemName)) grouped.set(systemName, []);
+    const timePart = item.work_time ? ` ${item.work_time}` : '';
+    const line = [
+      `- [${item.work_date}${timePart}] (${item.source_type}/${item.category_name}) ${sanitizeText(item.title)}`,
+      item.summary ? `  รายละเอียด: ${sanitizeText(item.summary)}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    grouped.get(systemName).push(line);
+  }
+
+  return Array.from(grouped.entries())
+    .map(([systemName, lines]) => `=== ${systemName} ===\n${lines.join('\n')}`)
+    .join('\n\n');
+}
+
+export function saveWeeklyDigest({
+  digest_date,
+  start_date,
+  end_date,
+  summary_text,
+  item_count,
+  model_used,
+  telegram_sent,
+  telegram_error = null,
+}) {
+  const db = getDb();
+  const createdAt = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO weekly_digests
+         (digest_date, start_date, end_date, summary_text, item_count, model_used, telegram_sent, telegram_error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      digest_date,
+      start_date,
+      end_date,
+      summary_text,
+      item_count,
+      model_used || null,
+      telegram_sent ? 1 : 0,
+      telegram_error,
+      createdAt
+    );
+
+  return db
+    .prepare('SELECT * FROM weekly_digests WHERE id = ?')
+    .get(Number(info.lastInsertRowid));
+}
+
+export function listWeeklyDigests(limit = 20) {
+  const db = getDb();
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 20), 100);
+  return db
+    .prepare('SELECT * FROM weekly_digests ORDER BY id DESC LIMIT ?')
+    .all(safeLimit)
+    .map((row) => ({
+      ...row,
+      telegram_sent: Boolean(row.telegram_sent),
+    }));
+}
+
+export async function runWeeklyDigest({
+  sinceDays = 7,
+  syncFirst = true,
+  sendTelegram = true,
+  aiClient = null,
+} = {}) {
+  if (syncFirst) {
+    try {
+      await syncAllRepositories({ since_days: sinceDays });
+    } catch (err) {
+      console.warn(`[Sync] เตือน: syncAllRepositories มีข้อผิดพลาด: ${err.message}`);
+    }
+  }
+
+  const now = new Date();
+  const start = new Date(now);
+  start.setDate(now.getDate() - Math.max(1, Number(sinceDays) || 7));
+  const startDate = formatIsoDate(start);
+  const endDate = formatIsoDate(now);
+  const shortDate = formatThaiShortDate(now);
+
+  const items = listWorkItems({
+    start_date: startDate,
+    end_date: endDate,
+    limit: 500,
+  });
+
+  if (items.length === 0) {
+    console.log(`ในช่วง ${startDate} ถึง ${endDate} ยังไม่มีรายการงานในระบบ`);
+    return { skipped: true, item_count: 0, digest: null };
+  }
+
+  const ai = aiClient || new GoogleGenAI({ apiKey: env.geminiApiKey });
+  const prompt = buildSystemGroupedPrompt(items);
+  const systemNames = Array.from(new Set(items.map((it) => it.project_name || 'งานทั่วไป')));
+
+  console.log(`\nกำลังประมวลผลสรุปงานประจำสัปดาห์ (${items.length} รายการ) ด้วย AI...\n`);
+
+  const { response, modelUsed } = await generateContentWithFallback(ai, {
+    contents: `วันที่สรุป: ${shortDate}\n\nข้อมูลรายการงานรอบ ${sinceDays} วัน (${startDate} ถึง ${endDate}) จัดกลุ่มตามชื่อระบบแล้ว:\n${prompt}`,
+    config: {
+      systemInstruction: `
+คุณคือผู้ช่วยสรุปรายงานการพัฒนาระบบประจำสัปดาห์ เพื่อส่งเข้าห้อง Telegram ของผู้บริหาร
+รูปแบบและข้อกำหนดที่สำคัญมาก:
+1. วันที่: ใช้รูปแบบย่อ (${shortDate}) ในหัวข้อหลัก เช่น:
+   📊 สรุปความคืบหน้าประจำสัปดาห์ (${shortDate})
+
+2. การแบ่งหัวข้อระบบ (สำคัญที่สุด):
+   - ห้ามตั้งชื่อระบบย่อยขึ้นมาเองเด็ดขาด! (เช่น ห้ามแยกเป็น ระบบบริการและงานซ่อม, ระบบคลัง ฯลฯ)
+   - ให้ใช้เฉพาะชื่อระบบตามหัวข้อ "=== ... ===" ที่ส่งให้ในข้อมูลเท่านั้น ได้แก่: ${systemNames.join(', ')}
+   - ระบบใดไม่มีข้อมูลในสัปดาห์นั้น ไม่ต้องแสดงหัวข้อระบบนั้น
+   - รูปแบบรายการ: ลำดับเป็นข้อตัวเลขตามระบบ และข้อย่อยด้วยขีด (-) เช่น:
+     1. ระบบ SCMS
+        - [หัวข้องาน]: [อธิบายว่าทำอะไรไปบ้างอย่างชัดเจน กระชับ เข้าใจง่ายใน 1 บรรทัด]
+        - [หัวข้องาน]: [อธิบายว่าทำอะไรไปบ้างอย่างชัดเจน กระชับ เข้าใจง่ายใน 1 บรรทัด]
+     2. ระบบ EQM
+        - [หัวข้องาน]: [อธิบายว่าทำอะไรไปบ้างอย่างชัดเจน กระชับ เข้าใจง่ายใน 1 บรรทัด]
+
+3. กฎเหล็กด้านภาษาและเนื้อหา:
+   - ห้ามมีคำอธิบายในวงเล็บต่อท้ายชื่อระบบ (ให้เขียนแค่ชื่อระบบตามที่กำหนดเท่านั้น)
+   - ห้ามใส่วงเล็บภาษาอังกฤษประกอบคำไทย (เช่น ห้ามมีคำว่า (Approval Workflow), (Purchase), (Stock Request) ฯลฯ ให้เขียนเป็นคำไทยที่เข้าใจง่ายโดยตรง)
+   - ในแต่ละข้อย่อย "- [หัวข้องาน]: [รายละเอียด]" ให้อธิบายว่าได้พัฒนาหรือปรับปรุงอะไรไปบ้างให้ครบประเด็นสำคัญ ใช้ภาษาธุรกิจที่ผู้บริหารอ่านเข้าใจทันที
+
+4. ปิดท้ายด้วย:
+   ภาพรวม: [สรุปภาพรวมสั้นๆ 1-2 บรรทัด]
+`.trim(),
+    },
+  });
+
+  const summaryText = (response.text || '').trim();
+  console.log('==================== ข้อความสำหรับส่ง Telegram ====================');
+  console.log(summaryText);
+  console.log('===================================================================');
+
+  const tg = sendTelegram
+    ? await sendToTelegram(summaryText)
+    : { sent: false, error: null };
+
+  const saved = saveWeeklyDigest({
+    digest_date: endDate,
+    start_date: startDate,
+    end_date: endDate,
+    summary_text: summaryText,
+    item_count: items.length,
+    model_used: modelUsed,
+    telegram_sent: tg.sent,
+    telegram_error: tg.error,
+  });
+
+  console.log(`\nบันทึกสรุปประจำสัปดาห์ลงฐานข้อมูล (weekly_digests.id = ${saved.id}) เรียบร้อยแล้ว`);
+  return { skipped: false, item_count: items.length, digest: saved };
+}

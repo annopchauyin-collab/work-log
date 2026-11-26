@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worklog-hub
+  namespace: tj-apps
+  labels:
+    app: worklog-hub
+    tier: backend
+    environment: production
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    # SQLite + local git-cache use ReadWriteOnce PVC; Recreate prevents two pods locking the same DB
+    type: Recreate
+  selector:
+    matchLabels:
+      app: worklog-hub
+  template:
+    metadata:
+      labels:
+        app: worklog-hub
+        tier: backend
+        environment: production
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worklog-hub
+          image: worklog-hub:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - containerPort: 3001
+              name: http
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3001"
+            - name: TZ
+              value: Asia/Bangkok
+            - name: DATABASE_URL
+              value: "file:/app/data/worklog.db"
+            - name: GIT_CACHE_DIR
+              value: "/app/data/git-cache"
+            - name: STATIC_DIR
+              value: "/app/frontend/dist"
+            - name: NODE_OPTIONS
+              value: "--dns-result-order=ipv4first"
+          envFrom:
+            - secretRef:
+                name: worklog-hub-env
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "192Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 3
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: worklog-hub-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi

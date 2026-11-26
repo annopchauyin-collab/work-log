@@ -35,6 +35,9 @@ export const env = {
   sessionTtlHours: Number(process.env.SESSION_TTL_HOURS || 168),
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS || 60000),
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  telegramChatAdminId: process.env.TELEGRAM_CHAT_ADMIN_ID || '',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
   staticDir: process.env.STATIC_DIR || path.resolve(__dirname, '../../../frontend/dist'),
 };

@@ -1,0 +1,79 @@
+# ==================================================================
+# Draft CronJob: worklog-hub-weekly-digest
+# หมายเหตุ: ยังไม่ได้ apply ลง k3s (ร่างเตรียมไว้สำหรับขึ้น production)
+# ใช้ PVC worklog-hub-data ร่วมกับ Deployment (SQLite WAL + busy_timeout)
+# ==================================================================
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: worklog-hub-weekly-digest
+  namespace: tj-apps
+  labels:
+    app: worklog-hub
+    tier: cron
+    job: weekly-digest
+spec:
+  schedule: "0 18 * * 5" # ทุกวันศุกร์ เวลา 18:00 น. (ปรับได้ตามต้องการ)
+  timeZone: "Asia/Bangkok"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 600 # สูงสุด 10 นาที
+      template:
+        metadata:
+          labels:
+            app: worklog-hub
+            tier: cron
+            job: weekly-digest
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: worklog-digest-runner
+              image: worklog-hub:latest
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              command: ["node", "src/jobs/weeklyDigest.js"]
+              env:
+                - name: NODE_ENV
+                  value: production
+                - name: TZ
+                  value: Asia/Bangkok
+                - name: DATABASE_URL
+                  value: "file:/app/data/worklog.db"
+                - name: GIT_CACHE_DIR
+                  value: "/app/data/git-cache"
+                - name: NODE_OPTIONS
+                  value: "--dns-result-order=ipv4first"
+              envFrom:
+                - secretRef:
+                    name: worklog-hub-env
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "128Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "512Mi"
+              volumeMounts:
+                - name: data
+                  mountPath: /app/data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: worklog-hub-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 128Mi

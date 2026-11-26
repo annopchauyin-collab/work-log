@@ -1,0 +1,22 @@
+# ==================================================================
+# Service: worklog-hub (LoadBalancer on k3s)
+# Port 3002 -> k3s Klipper LoadBalancer binds port 3002 on the Host
+# ==================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: worklog-hub
+  namespace: tj-apps
+  labels:
+    app: worklog-hub
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app: worklog-hub
+    tier: backend
+  ports:
+    - name: http
+      protocol: TCP
+      port: 3002
+      targetPort: 3001

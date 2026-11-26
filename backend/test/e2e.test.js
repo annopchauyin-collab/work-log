@@ -352,6 +352,27 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
       headers: authHeaders,
     });
     assert.equal(afterClearRes.json().items.length, 0);
+
+    // 13. Weekly Digest service saves summary into weekly_digests table (instead of .txt)
+    const { runWeeklyDigest, listWeeklyDigests } = await import('../src/services/weeklyDigestService.js');
+    const digestResult = await runWeeklyDigest({
+      sinceDays: 30,
+      syncFirst: false,
+      sendTelegram: false,
+      aiClient: {
+        models: {
+          async generateContent() {
+            return { text: '📊 สรุปความคืบหน้าประจำสัปดาห์\n1. SCMS Backend\n- ทดสอบระบบ' };
+          },
+        },
+      },
+    });
+    assert.equal(digestResult.skipped, false);
+    assert.ok(digestResult.item_count >= 1);
+    assert.ok(digestResult.digest.id);
+    const digests = listWeeklyDigests(5);
+    assert.equal(digests.length, 1);
+    assert.ok(digests[0].summary_text.includes('สรุปความคืบหน้าประจำสัปดาห์'));
   } finally {
     await app.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

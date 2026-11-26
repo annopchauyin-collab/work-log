@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "digest:weekly": "node src/jobs/weeklyDigest.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

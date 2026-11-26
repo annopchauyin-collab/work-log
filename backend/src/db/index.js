@@ -105,6 +105,19 @@ export function initDatabase(dbPath) {
       is_error INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS weekly_digests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      digest_date TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      summary_text TEXT NOT NULL,
+      item_count INTEGER NOT NULL DEFAULT 0,
+      model_used TEXT,
+      telegram_sent INTEGER NOT NULL DEFAULT 0,
+      telegram_error TEXT,
+      created_at TEXT NOT NULL
+    );
   `);
 
   const workItemCols = db.prepare('PRAGMA table_info(work_items)').all();
