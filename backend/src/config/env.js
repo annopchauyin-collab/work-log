@@ -45,9 +45,7 @@ export const env = {
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean),
   firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
-  firebaseVapidPublicKey:
-    process.env.FIREBASE_VAPID_PUBLIC_KEY ||
-    'BIcXmji-ibDgN98x-tUWwvvDRXylgqkaFjndgjMsek2vkSOeEkn194seF8oEe9C6mzI4WD9KJU5St1Jlk6fcVEw',
+  firebaseVapidPublicKey: process.env.FIREBASE_VAPID_PUBLIC_KEY || '',
   webhookApiKey: process.env.WEBHOOK_API_KEY || '',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
   staticDir: process.env.STATIC_DIR || path.resolve(__dirname, '../../../frontend/dist'),
