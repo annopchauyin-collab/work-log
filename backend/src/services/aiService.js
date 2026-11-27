@@ -23,10 +23,10 @@ function getClient(injectedClient) {
   return new GoogleGenAI({ apiKey: env.geminiApiKey });
 }
 
-const HIGH_PRIORITY_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
-const LOW_PRIORITY_MODELS = ['gemini-3.5-flash-lite'];
+export const HIGH_PRIORITY_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+export const LOW_PRIORITY_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 
-async function generateWithModels(client, models, params) {
+export async function generateWithModels(client, models, params) {
   let lastError = null;
   for (let i = 0; i < models.length; i++) {
     const model = models[i];

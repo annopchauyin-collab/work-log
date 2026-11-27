@@ -3,8 +3,10 @@ import type {
   AiChatResponse,
   AiSummarizeResponse,
   AnalyticsOverview,
+  AppNotification,
   Category,
   GitRepository,
+  NotificationListResponse,
   Project,
   SyncLog,
   WorkItem,
@@ -249,4 +251,22 @@ export const api = {
     const qs = sp.toString();
     return request<WorkCalendarResponse>(`/api/analytics/calendar${qs ? `?${qs}` : ''}`);
   },
+
+  // Notifications & FCM
+  listNotifications: (limit = 30) =>
+    request<NotificationListResponse>(`/api/notifications?limit=${limit}`),
+  markNotificationRead: (id: number) =>
+    request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),
+  markAllNotificationsRead: () =>
+    request<{ ok: boolean; updated: number }>('/api/notifications/read-all', { method: 'POST' }),
+  registerFcmToken: (token: string, device_label?: string) =>
+    request<{ ok: boolean }>('/api/notifications/fcm-token', {
+      method: 'POST',
+      body: JSON.stringify({ token, device_label }),
+    }),
+  sendTestNotification: () =>
+    request<{
+      notification: AppNotification;
+      push: { sent_count: number; failed_count: number; skipped?: boolean; error?: string | null };
+    }>('/api/notifications/test', { method: 'POST' }),
 };

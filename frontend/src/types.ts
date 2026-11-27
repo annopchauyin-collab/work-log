@@ -118,6 +118,27 @@ export interface AiChatHistoryItem {
   created_at: string;
 }
 
+export interface AppNotification {
+  id: number;
+  type: string;
+  title: string;
+  body_preview: string;
+  full_content: string;
+  ref_type: string | null;
+  ref_id: number | null;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: AppNotification[];
+  unread_count: number;
+  registered_devices: number;
+  fcm_enabled: boolean;
+  telegram_enabled: boolean;
+}
+
 export interface HeatmapCell {
   date: string;
   count: number;

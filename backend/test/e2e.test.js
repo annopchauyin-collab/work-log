@@ -416,6 +416,88 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
     const digests = listWeeklyDigests(5);
     assert.equal(digests.length, 1);
     assert.ok(digests[0].summary_text.includes('สรุปความคืบหน้าประจำสัปดาห์'));
+
+    // 14. In-App Notification & FCM Token endpoints
+    const fcmRegRes = await app.inject({
+      method: 'POST',
+      url: '/api/notifications/fcm-token',
+      headers: authHeaders,
+      payload: { token: 'sample-fcm-token-1234567890', device_label: 'iPhone PWA' },
+    });
+    assert.equal(fcmRegRes.statusCode, 200);
+    assert.equal(fcmRegRes.json().ok, true);
+
+    const notifListRes = await app.inject({
+      method: 'GET',
+      url: '/api/notifications',
+      headers: authHeaders,
+    });
+    assert.equal(notifListRes.statusCode, 200);
+    assert.equal(notifListRes.json().items.length, 1);
+    assert.equal(notifListRes.json().unread_count, 1);
+    assert.equal(notifListRes.json().registered_devices, 1);
+
+    const notifId = notifListRes.json().items[0].id;
+    const readRes = await app.inject({
+      method: 'POST',
+      url: `/api/notifications/${notifId}/read`,
+      headers: authHeaders,
+    });
+    assert.equal(readRes.statusCode, 200);
+
+    const afterReadRes = await app.inject({
+      method: 'GET',
+      url: '/api/notifications',
+      headers: authHeaders,
+    });
+    assert.equal(afterReadRes.json().unread_count, 0);
+
+    // 15. External Relay & Grafana AI Webhook endpoints
+    process.env.WEBHOOK_API_KEY = 'test-webhook-secret-key';
+    const { env } = await import('../src/config/env.js');
+    env.webhookApiKey = 'test-webhook-secret-key';
+
+    const unauthWebhookRes = await app.inject({
+      method: 'POST',
+      url: '/api/webhooks/notify',
+      payload: { title: 'EQM Daily', message: 'Test' },
+    });
+    assert.equal(unauthWebhookRes.statusCode, 401);
+
+    const relayRes = await app.inject({
+      method: 'POST',
+      url: '/api/webhooks/notify',
+      headers: { 'x-webhook-key': 'test-webhook-secret-key' },
+      payload: {
+        title: 'EQM Performance Digest',
+        message: 'CPU 12%, P95 45ms, All healthy',
+        source: 'eqm-cron',
+      },
+    });
+    assert.equal(relayRes.statusCode, 200);
+    assert.equal(relayRes.json().ok, true);
+    assert.equal(relayRes.json().notification.full_content, 'CPU 12%, P95 45ms, All healthy');
+
+    const grafanaRes = await app.inject({
+      method: 'POST',
+      url: '/api/webhooks/grafana',
+      headers: { authorization: 'Bearer test-webhook-secret-key' },
+      payload: {
+        status: 'firing',
+        commonLabels: { alertname: 'HighErrorRate', service: 'scms-api' },
+        alerts: [
+          {
+            status: 'firing',
+            labels: { severity: 'critical' },
+            annotations: { summary: 'HTTP 500 > 5% in last 5m' },
+          },
+        ],
+      },
+    });
+    assert.equal(grafanaRes.statusCode, 200);
+    assert.equal(grafanaRes.json().ok, true);
+    assert.equal(grafanaRes.json().analyzed_by_ai, true);
+    assert.ok(grafanaRes.json().notification.title.includes('HighErrorRate'));
   } finally {
     await app.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

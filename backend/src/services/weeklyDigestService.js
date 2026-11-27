@@ -9,6 +9,11 @@ import {
   extractSystemNames,
   formatThaiShortDate,
 } from './aiPrompts.js';
+import {
+  createAppNotification,
+  isChannelEnabled,
+  sendFcmPush,
+} from './notificationService.js';
 
 const FALLBACK_MODELS = Array.from(
   new Set([
@@ -175,6 +180,7 @@ export async function runWeeklyDigest({
   sinceDays = 7,
   syncFirst = true,
   sendTelegram = true,
+  sendFcm = true,
   aiClient = null,
 } = {}) {
   if (syncFirst) {
@@ -226,7 +232,10 @@ export async function runWeeklyDigest({
   console.log(summaryText);
   console.log('===================================================================');
 
-  const tg = sendTelegram
+  const allowTelegram = sendTelegram && isChannelEnabled('telegram');
+  const allowFcm = sendFcm && isChannelEnabled('fcm');
+
+  const tg = allowTelegram
     ? await sendToTelegram(summaryText)
     : { sent: false, error: null };
 
@@ -241,6 +250,32 @@ export async function runWeeklyDigest({
     telegram_error: tg.error,
   });
 
-  console.log(`\nบันทึกสรุปประจำสัปดาห์ลงฐานข้อมูล (weekly_digests.id = ${saved.id}) เรียบร้อยแล้ว`);
-  return { skipped: false, item_count: items.length, digest: saved };
+  const notif = createAppNotification({
+    type: 'weekly_digest',
+    title: `📊 สรุปความคืบหน้าประจำสัปดาห์ (${shortDate})`,
+    full_content: summaryText,
+    ref_type: 'weekly_digest',
+    ref_id: saved.id,
+  });
+
+  let fcmResult = { sent_count: 0, failed_count: 0, skipped: true };
+  if (allowFcm) {
+    fcmResult = await sendFcmPush({
+      title: notif.title,
+      body: notif.body_preview,
+      data: {
+        type: 'weekly_digest',
+        notification_id: String(notif.id),
+        url: `./?notification=${notif.id}`,
+      },
+    });
+    console.log(
+      `[FCM] แจ้งเตือนสรุปรายสัปดาห์: สำเร็จ ${fcmResult.sent_count}, ล้มเหลว ${fcmResult.failed_count}${
+        fcmResult.error ? ` (${fcmResult.error})` : ''
+      }`
+    );
+  }
+
+  console.log(`\nบันทึกสรุปประจำสัปดาห์ลงฐานข้อมูล (weekly_digests.id = ${saved.id}, notification_id = ${notif.id}) เรียบร้อยแล้ว`);
+  return { skipped: false, item_count: items.length, digest: saved, notification: notif, fcm: fcmResult };
 }

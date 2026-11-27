@@ -39,6 +39,15 @@ export const env = {
   geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS || 60000),
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramChatAdminId: process.env.TELEGRAM_CHAT_ADMIN_ID || '',
+  notifyChannels: String(process.env.NOTIFY_CHANNELS || 'fcm,telegram')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
+  firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
+  firebaseVapidPublicKey:
+    process.env.FIREBASE_VAPID_PUBLIC_KEY ||
+    'BIcXmji-ibDgN98x-tUWwvvDRXylgqkaFjndgjMsek2vkSOeEkn194seF8oEe9C6mzI4WD9KJU5St1Jlk6fcVEw',
+  webhookApiKey: process.env.WEBHOOK_API_KEY || '',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
   staticDir: process.env.STATIC_DIR || path.resolve(__dirname, '../../../frontend/dist'),
 };

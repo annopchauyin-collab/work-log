@@ -119,6 +119,30 @@ export function initDatabase(dbPath) {
       telegram_error TEXT,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS fcm_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token TEXT NOT NULL UNIQUE,
+      device_label TEXT,
+      user_agent TEXT,
+      created_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL DEFAULT 'weekly_digest',
+      title TEXT NOT NULL,
+      body_preview TEXT NOT NULL,
+      full_content TEXT NOT NULL,
+      ref_type TEXT,
+      ref_id INTEGER,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      read_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_app_notifications_created ON app_notifications(id DESC);
   `);
 
   const workItemCols = db.prepare('PRAGMA table_info(work_items)').all();

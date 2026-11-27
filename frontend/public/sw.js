@@ -1,4 +1,4 @@
-const CACHE_NAME = 'worklog-hub-v2';
+const CACHE_NAME = 'worklog-hub-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -22,6 +22,53 @@ self.addEventListener('activate', (event) => {
     )
   );
   self.clients.claim();
+});
+
+self.addEventListener('push', (event) => {
+  if (!event.data) return;
+  let payload = {};
+  try {
+    payload = event.data.json();
+  } catch {
+    payload = { notification: { title: 'Worklog Hub', body: event.data.text() } };
+  }
+
+  const title = payload.notification?.title || payload.data?.title || 'Worklog Hub';
+  const body = payload.notification?.body || payload.data?.body || '';
+  const targetUrl = payload.data?.url || payload.fcmOptions?.link || './';
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: './icons/icon-192.png',
+      badge: './icons/favicon-32.png',
+      data: { ...(payload.data || {}), url: targetUrl },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl = event.notification.data?.url || './';
+  const targetUrl = new URL(rawUrl, self.registration.scope).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });
 
 self.addEventListener('fetch', (event) => {

@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { BarChart3, FolderKanban, GitBranch, LayoutDashboard, Loader2, LogOut } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BarChart3, Bell, FolderKanban, GitBranch, LayoutDashboard, Loader2, LogOut } from 'lucide-react';
 import { api } from './api/client';
+import type { AppNotification } from './types';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { NotificationDrawer } from './components/NotificationDrawer';
+import { listenForegroundMessages } from './lib/firebase';
 
 type Tab = 'dashboard' | 'analytics' | 'repositories' | 'projects';
 
@@ -13,6 +16,20 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [username, setUsername] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [initialNotifId, setInitialNotifId] = useState<number | null>(null);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await api.listNotifications(30);
+      setNotifications(res.items);
+      setUnreadCount(res.unread_count);
+    } catch {
+      // Ignore background notification fetch errors
+    }
+  }, []);
 
   useEffect(() => {
     api
@@ -21,6 +38,31 @@ export function App() {
       .catch(() => setUsername(null))
       .finally(() => setAuthChecked(true));
   }, []);
+
+  useEffect(() => {
+    if (!username) return;
+    loadNotifications();
+
+    const params = new URLSearchParams(window.location.search);
+    const notifParam = params.get('notification');
+    if (notifParam && /^\d+$/.test(notifParam)) {
+      setInitialNotifId(Number(notifParam));
+      setNotifOpen(true);
+    }
+
+    let unsubscribe = () => {};
+    listenForegroundMessages(() => {
+      loadNotifications();
+    }).then((unsub) => {
+      unsubscribe = unsub;
+    });
+
+    const interval = setInterval(loadNotifications, 60000);
+    return () => {
+      unsubscribe();
+      clearInterval(interval);
+    };
+  }, [username, loadNotifications]);
 
   const handleLogout = async () => {
     await api.logout().catch(() => {});
@@ -74,7 +116,23 @@ export function App() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setNotifOpen(true);
+                loadNotifications();
+              }}
+              title="การแจ้งเตือน"
+              className="relative p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-indigo-600 transition"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </button>
             <span className="text-xs text-slate-500 hidden sm:inline">@{username}</span>
             <button
               type="button"
@@ -111,6 +169,14 @@ export function App() {
           ))}
         </div>
       </nav>
+      <NotificationDrawer
+        open={notifOpen}
+        notifications={notifications}
+        unreadCount={unreadCount}
+        initialExpandedId={initialNotifId}
+        onClose={() => setNotifOpen(false)}
+        onRefresh={loadNotifications}
+      />
     </div>
   );
 }

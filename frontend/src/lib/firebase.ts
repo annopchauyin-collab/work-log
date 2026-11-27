@@ -1,0 +1,100 @@
+import { initializeApp } from 'firebase/app';
+import { getMessaging, getToken, isSupported, onMessage } from 'firebase/messaging';
+import { api } from '../api/client';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyAuZvQBoqS6KL6aPQWqU5CMwCltb767nhY',
+  authDomain: 'work-log-6c0f6.firebaseapp.com',
+  projectId: 'work-log-6c0f6',
+  storageBucket: 'work-log-6c0f6.firebasestorage.app',
+  messagingSenderId: '1065319056480',
+  appId: '1:1065319056480:web:3d0f2abdcffab938c4af05',
+  measurementId: 'G-QJYL5XBY0F',
+};
+
+const VAPID_PUBLIC_KEY =
+  'BIcXmji-ibDgN98x-tUWwvvDRXylgqkaFjndgjMsek2vkSOeEkn194seF8oEe9C6mzI4WD9KJU5St1Jlk6fcVEw';
+
+const app = initializeApp(firebaseConfig);
+
+export function isIosBrowserWithoutPwa(): boolean {
+  const ua = window.navigator.userAgent || '';
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && 'ontouchend' in document);
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+  return isIos && !isStandalone;
+}
+
+export function detectDeviceLabel(): string {
+  const ua = window.navigator.userAgent || '';
+  if (/iPhone/i.test(ua)) return 'iPhone PWA';
+  if (/iPad/i.test(ua)) return 'iPad PWA';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/Mac/i.test(ua)) return 'macOS Browser';
+  if (/Windows/i.test(ua)) return 'Windows Browser';
+  return 'Web Browser';
+}
+
+export async function requestAndRegisterFcmToken(): Promise<{ ok: boolean; message: string }> {
+  if (isIosBrowserWithoutPwa()) {
+    return {
+      ok: false,
+      message: 'บน iPhone กรุณาติดตั้งแอปผ่าน Safari → Share → Add to Home Screen แล้วเปิดจากไอคอนบนหน้าจอโฮมก่อนเปิดแจ้งเตือนครับ',
+    };
+  }
+
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+    return {
+      ok: false,
+      message: 'เบราว์เซอร์นี้ไม่รองรับการแจ้งเตือน (ต้องเปิดผ่าน HTTPS)',
+    };
+  }
+
+  const supported = await isSupported().catch(() => false);
+  if (!supported) {
+    return {
+      ok: false,
+      message: 'อุปกรณ์หรือเบราว์เซอร์นี้ยังไม่รองรับ Firebase Cloud Messaging',
+    };
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    return {
+      ok: false,
+      message: 'ไม่ได้รับอนุญาตการแจ้งเตือน กรุณาเปิดสิทธิ์แจ้งเตือนในการตั้งค่าเบราว์เซอร์/iOS',
+    };
+  }
+
+  const registration = await navigator.serviceWorker.register('./sw.js');
+  await navigator.serviceWorker.ready;
+
+  const messaging = getMessaging(app);
+  const token = await getToken(messaging, {
+    vapidKey: VAPID_PUBLIC_KEY,
+    serviceWorkerRegistration: registration,
+  });
+
+  if (!token) {
+    return { ok: false, message: 'ไม่สามารถสร้าง FCM Token ได้' };
+  }
+
+  await api.registerFcmToken(token, detectDeviceLabel());
+  return { ok: true, message: 'เปิดรับการแจ้งเตือนบนอุปกรณ์นี้เรียบร้อยแล้ว' };
+}
+
+export async function listenForegroundMessages(
+  onReceive: (payload: { title?: string; body?: string; data?: Record<string, string> }) => void
+): Promise<() => void> {
+  const supported = await isSupported().catch(() => false);
+  if (!supported) return () => {};
+  const messaging = getMessaging(app);
+  return onMessage(messaging, (payload) => {
+    onReceive({
+      title: payload.notification?.title,
+      body: payload.notification?.body,
+      data: payload.data,
+    });
+  });
+}

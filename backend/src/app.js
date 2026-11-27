@@ -16,8 +16,16 @@ import { repositoryRoutes } from './routes/repositories.js';
 import { workItemRoutes } from './routes/workItems.js';
 import { aiRoutes } from './routes/ai.js';
 import { analyticsRoutes } from './routes/analytics.js';
+import { notificationRoutes } from './routes/notifications.js';
+import { webhookRoutes } from './routes/webhooks.js';
 
-const PUBLIC_API_PATHS = new Set(['/api/health', '/api/auth/login', '/api/auth/logout']);
+const PUBLIC_API_PATHS = new Set([
+  '/api/health',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/webhooks/notify',
+  '/api/webhooks/grafana',
+]);
 
 export async function buildApp(options = {}) {
   initDatabase(options.dbPath || env.dbPath);
@@ -65,6 +73,8 @@ export async function buildApp(options = {}) {
   await fastify.register(workItemRoutes);
   await fastify.register(aiRoutes, { aiClient: options.aiClient });
   await fastify.register(analyticsRoutes);
+  await fastify.register(notificationRoutes);
+  await fastify.register(webhookRoutes, { aiClient: options.aiClient });
 
   // Serve built frontend in production (single-container deployment)
   const staticDir = options.staticDir || env.staticDir;
