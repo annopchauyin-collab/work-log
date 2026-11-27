@@ -44,6 +44,26 @@ export function getRepositoryById(id, { includeSecret = false } = {}) {
   return mapPublicRepo(row);
 }
 
+function resolveEncryptedToken({
+  auth_type,
+  token,
+  copy_token_from_repo_id,
+  existingEncryptedToken = null,
+}) {
+  if (auth_type !== 'token') return null;
+  if (token) return encryptSecret(token);
+  if (copy_token_from_repo_id) {
+    const source = getRepositoryById(copy_token_from_repo_id, { includeSecret: true });
+    if (!source || !source.encrypted_token) {
+      const err = new Error('Source repository does not have a saved token.');
+      err.statusCode = 400;
+      throw err;
+    }
+    return source.encrypted_token;
+  }
+  return existingEncryptedToken;
+}
+
 export function createRepository({
   project_id,
   name,
@@ -51,11 +71,16 @@ export function createRepository({
   branch = 'main',
   auth_type = 'none',
   token = null,
+  copy_token_from_repo_id = null,
   author_emails,
   is_active = true,
 }) {
   const db = getDb();
-  const encryptedToken = auth_type === 'token' && token ? encryptSecret(token) : null;
+  const encryptedToken = resolveEncryptedToken({
+    auth_type,
+    token,
+    copy_token_from_repo_id,
+  });
 
   const info = db
     .prepare(
@@ -87,13 +112,12 @@ export function updateRepository(id, data) {
   if (!existing) return null;
 
   const nextAuthType = data.auth_type ?? existing.auth_type;
-  let nextEncryptedToken = existing.encrypted_token;
-
-  if (nextAuthType !== 'token') {
-    nextEncryptedToken = null;
-  } else if (data.token !== undefined && data.token !== '') {
-    nextEncryptedToken = encryptSecret(data.token);
-  }
+  const nextEncryptedToken = resolveEncryptedToken({
+    auth_type: nextAuthType,
+    token: data.token,
+    copy_token_from_repo_id: data.copy_token_from_repo_id,
+    existingEncryptedToken: existing.encrypted_token,
+  });
 
   db.prepare(
     `UPDATE git_repositories

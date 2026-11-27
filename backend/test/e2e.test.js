@@ -172,6 +172,49 @@ test('Worklog Hub Phase 1 End-to-End Integration', async () => {
     const repo = repoRes.json();
     assert.equal(repo.encrypted_token, undefined);
 
+    // 5b. Token copy from existing repo (without exposing plaintext token)
+    const tokenSrcRes = await app.inject({
+      method: 'POST',
+      url: '/api/repositories',
+      headers: authHeaders,
+      payload: {
+        project_id: project.id,
+        name: 'Token Source Repo',
+        repo_url: localRepoPath,
+        branch: 'main',
+        auth_type: 'token',
+        token: 'super-secret-plesk-token',
+        author_emails: 'annop@company.local',
+      },
+    });
+    assert.equal(tokenSrcRes.statusCode, 201);
+    assert.equal(tokenSrcRes.json().has_token, true);
+
+    const copiedTokenRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/repositories/${repo.id}`,
+      headers: authHeaders,
+      payload: {
+        auth_type: 'token',
+        copy_token_from_repo_id: tokenSrcRes.json().id,
+      },
+    });
+    assert.equal(copiedTokenRes.statusCode, 200);
+    assert.equal(copiedTokenRes.json().has_token, true);
+    // Reset back to auth_type=none for local bare repo test below
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/repositories/${repo.id}`,
+      headers: authHeaders,
+      payload: { auth_type: 'none' },
+    });
+    // Clean up extra source repo so sync-all/count expectations stay unchanged
+    await app.inject({
+      method: 'DELETE',
+      url: `/api/repositories/${tokenSrcRes.json().id}`,
+      headers: authHeaders,
+    });
+
     const testConnRes = await app.inject({
       method: 'POST',
       url: `/api/repositories/${repo.id}/test-connection`,

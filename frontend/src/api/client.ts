@@ -91,6 +91,7 @@ export const api = {
     branch: string;
     auth_type: 'none' | 'token' | 'ssh';
     token?: string;
+    copy_token_from_repo_id?: number;
     author_emails: string;
   }) =>
     request<GitRepository>('/api/repositories', {
@@ -109,6 +110,7 @@ export const api = {
     branch: string;
     auth_type: 'none' | 'token' | 'ssh';
     token?: string;
+    copy_token_from_repo_id?: number;
   }) =>
     request<{ ok: boolean; message: string; head_hash?: string }>('/api/repositories/test-connection', {
       method: 'POST',

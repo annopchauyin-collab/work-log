@@ -25,7 +25,15 @@ export const RepositoriesPage: React.FC = () => {
   const [branch, setBranch] = useState('main');
   const [authType, setAuthType] = useState<'none' | 'token' | 'ssh'>('none');
   const [token, setToken] = useState('');
+  const [reuseToken, setReuseToken] = useState(false);
+  const [copyFromRepoId, setCopyFromRepoId] = useState('');
   const [authorEmails, setAuthorEmails] = useState('');
+
+  const [editingTokenRepoId, setEditingTokenRepoId] = useState<number | null>(null);
+  const [editTokenMode, setEditTokenMode] = useState<'copy' | 'new'>('copy');
+  const [editCopyFromRepoId, setEditCopyFromRepoId] = useState('');
+  const [editTokenValue, setEditTokenValue] = useState('');
+  const [savingToken, setSavingToken] = useState(false);
 
   const [testingPreview, setTestingPreview] = useState(false);
   const [previewResult, setPreviewResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -59,11 +67,13 @@ export const RepositoriesPage: React.FC = () => {
     setTestingPreview(true);
     setPreviewResult(null);
     try {
+      const useCopy = authType === 'token' && reuseToken && copyFromRepoId;
       const res = await api.testConnectionPreview({
         repo_url: repoUrl.trim(),
         branch: branch.trim() || 'main',
         auth_type: authType,
-        token: authType === 'token' ? token : undefined,
+        token: authType === 'token' && !useCopy ? token : undefined,
+        copy_token_from_repo_id: useCopy ? Number(copyFromRepoId) : undefined,
       });
       setPreviewResult(res);
     } catch (err) {
@@ -79,6 +89,11 @@ export const RepositoriesPage: React.FC = () => {
       setFeedback({ ok: false, text: 'กรุณาสร้างโปรเจกต์ในหน้า "โปรเจกต์ & หัวข้องาน" ก่อนเพิ่ม Repo' });
       return;
     }
+    const useCopy = authType === 'token' && reuseToken && copyFromRepoId;
+    if (authType === 'token' && !useCopy && !token.trim()) {
+      setFeedback({ ok: false, text: 'กรุณากรอก Token หรือเลือกใช้ Token จาก Repo เดิม' });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -88,12 +103,15 @@ export const RepositoriesPage: React.FC = () => {
         repo_url: repoUrl.trim(),
         branch: branch.trim() || 'main',
         auth_type: authType,
-        token: authType === 'token' ? token : undefined,
+        token: authType === 'token' && !useCopy ? token : undefined,
+        copy_token_from_repo_id: useCopy ? Number(copyFromRepoId) : undefined,
         author_emails: authorEmails.trim(),
       });
       setName('');
       setRepoUrl('');
       setToken('');
+      setReuseToken(false);
+      setCopyFromRepoId('');
       setPreviewResult(null);
       setFeedback({ ok: true, text: 'เพิ่ม Git Repository เรียบร้อยแล้ว' });
       await load();
@@ -101,6 +119,36 @@ export const RepositoriesPage: React.FC = () => {
       setFeedback({ ok: false, text: err instanceof Error ? err.message : 'เพิ่ม Repo ไม่สำเร็จ' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveRepoToken = async (repo: GitRepository) => {
+    setSavingToken(true);
+    setFeedback(null);
+    try {
+      const payload: Record<string, unknown> = { auth_type: 'token' };
+      if (editTokenMode === 'copy') {
+        if (!editCopyFromRepoId) {
+          setFeedback({ ok: false, text: 'กรุณาเลือก Repository ต้นทางที่มี Token' });
+          return;
+        }
+        payload.copy_token_from_repo_id = Number(editCopyFromRepoId);
+      } else {
+        if (!editTokenValue.trim()) {
+          setFeedback({ ok: false, text: 'กรุณากรอก Token ใหม่' });
+          return;
+        }
+        payload.token = editTokenValue.trim();
+      }
+      await api.updateRepository(repo.id, payload);
+      setEditingTokenRepoId(null);
+      setEditTokenValue('');
+      setFeedback({ ok: true, text: `อัปเดต Token ของ "${repo.name}" เรียบร้อยแล้ว` });
+      await load();
+    } catch (err) {
+      setFeedback({ ok: false, text: err instanceof Error ? err.message : 'อัปเดต Token ไม่สำเร็จ' });
+    } finally {
+      setSavingToken(false);
     }
   };
 
@@ -295,18 +343,55 @@ export const RepositoriesPage: React.FC = () => {
           </div>
 
           {authType === 'token' && (
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                Personal Access Token (จะถูกเข้ารหัสก่อนบันทึก)
-              </label>
-              <input
-                type="password"
-                required
-                placeholder="ghp_... หรือ glpat-..."
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  Personal Access Token (จะถูกเข้ารหัสก่อนบันทึก)
+                </label>
+                {repos.some((r) => r.has_token) && (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-indigo-700 font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={reuseToken}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setReuseToken(checked);
+                        if (checked && !copyFromRepoId) {
+                          const firstWithToken = repos.find((r) => r.has_token);
+                          if (firstWithToken) setCopyFromRepoId(String(firstWithToken.id));
+                        }
+                      }}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    ใช้ Token เดียวกับ Repo เดิม
+                  </label>
+                )}
+              </div>
+              {reuseToken ? (
+                <select
+                  value={copyFromRepoId}
+                  onChange={(e) => setCopyFromRepoId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">-- เลือก Repo ที่บันทึก Token ไว้แล้ว --</option>
+                  {repos
+                    .filter((r) => r.has_token)
+                    .map((r) => (
+                      <option key={r.id} value={String(r.id)}>
+                        {r.name} ({r.repo_url})
+                      </option>
+                    ))}
+                </select>
+              ) : (
+                <input
+                  type="password"
+                  required
+                  placeholder="ghp_... หรือ glpat-..."
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                />
+              )}
             </div>
           )}
         </div>
@@ -385,7 +470,26 @@ export const RepositoriesPage: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editingTokenRepoId === r.id) {
+                        setEditingTokenRepoId(null);
+                      } else {
+                        const candidates = repos.filter((other) => other.has_token && other.id !== r.id);
+                        setEditTokenMode(candidates.length > 0 ? 'copy' : 'new');
+                        setEditCopyFromRepoId(candidates[0] ? String(candidates[0].id) : '');
+                        setEditTokenValue('');
+                        setEditingTokenRepoId(r.id);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50/70 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                    title="ตั้งค่าหรือคัดลอก Token จาก Repo อื่น"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    {r.has_token ? 'เปลี่ยน Token' : 'ตั้งค่า Token'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleTestSaved(r)}
@@ -410,6 +514,63 @@ export const RepositoriesPage: React.FC = () => {
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
+
+                {editingTokenRepoId === r.id && (
+                  <div className="w-full mt-2 p-3 rounded-xl bg-amber-50/60 border border-amber-200 flex flex-wrap items-center gap-2">
+                    {repos.some((other) => other.has_token && other.id !== r.id) && (
+                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer mr-2">
+                        <input
+                          type="checkbox"
+                          checked={editTokenMode === 'copy'}
+                          onChange={(e) => setEditTokenMode(e.target.checked ? 'copy' : 'new')}
+                          className="rounded border-slate-300 text-indigo-600"
+                        />
+                        ใช้ Token เดียวกับ Repo เดิม
+                      </label>
+                    )}
+
+                    {editTokenMode === 'copy' ? (
+                      <select
+                        value={editCopyFromRepoId}
+                        onChange={(e) => setEditCopyFromRepoId(e.target.value)}
+                        className="flex-1 min-w-[200px] rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+                      >
+                        <option value="">-- เลือก Repo ต้นทาง --</option>
+                        {repos
+                          .filter((other) => other.has_token && other.id !== r.id)
+                          .map((other) => (
+                            <option key={other.id} value={String(other.id)}>
+                              {other.name} ({other.repo_url})
+                            </option>
+                          ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="password"
+                        placeholder="กรอก Token ใหม่..."
+                        value={editTokenValue}
+                        onChange={(e) => setEditTokenValue(e.target.value)}
+                        className="flex-1 min-w-[200px] rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+                      />
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={savingToken}
+                      onClick={() => handleSaveRepoToken(r)}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium"
+                    >
+                      {savingToken ? 'กำลังบันทึก...' : 'บันทึก Token'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingTokenRepoId(null)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50"
+                    >
+                      ยกเลิก
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
