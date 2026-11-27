@@ -35,6 +35,7 @@ interface AiChatPanelProps {
   onEditItem: (item: WorkItem) => void;
   onUndoDeleteItem: (itemId: number) => Promise<void>;
   onCloseMobile?: () => void;
+  isActiveMobile?: boolean;
 }
 
 export const AiChatPanel: React.FC<AiChatPanelProps> = ({
@@ -42,6 +43,7 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   onEditItem,
   onUndoDeleteItem,
   onCloseMobile,
+  isActiveMobile = false,
 }) => {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -83,6 +85,13 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
+
+  useEffect(() => {
+    if (!isActiveMobile) return;
+    requestAnimationFrame(() => {
+      bottomRef.current?.scrollIntoView({ behavior: 'auto' });
+    });
+  }, [isActiveMobile]);
 
   const handleClearHistory = async () => {
     if (!window.confirm('ต้องการล้างประวัติแชตทั้งหมดใช่หรือไม่?')) return;

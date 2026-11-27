@@ -313,6 +313,7 @@ export const DashboardPage: React.FC = () => {
 
       <div className={`lg:col-span-4 lg:sticky lg:top-[4.75rem] ${mobileView === 'chat' ? 'block' : 'hidden lg:block'}`}>
         <AiChatPanel
+          isActiveMobile={mobileView === 'chat'}
           onCloseMobile={() => setMobileView('timeline')}
           onWorkLogged={() => {
             loadMeta().catch(() => {});
