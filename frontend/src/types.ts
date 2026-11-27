@@ -87,10 +87,26 @@ export interface WorkItemFilters {
   q: string;
 }
 
+export interface AiUsageMeta {
+  model?: string;
+  models?: string[];
+  calls?: number;
+  prompt_tokens: number;
+  output_tokens: number;
+  thoughts_tokens: number;
+  cached_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  estimated_cost_thb?: number;
+  duration_ms: number;
+}
+
 export interface AiSummarizeResponse {
   summary_markdown: string;
   item_count: number;
   date_range: { start_date: string | null; end_date: string | null };
+  model_used?: string;
+  usage?: AiUsageMeta | null;
 }
 
 export interface AiChatResponse {
@@ -109,6 +125,7 @@ export interface AiChatResponse {
   created_item?: WorkItem | null;
   category_created?: boolean;
   categories_created?: string[];
+  usage?: AiUsageMeta | null;
 }
 
 export interface AiChatHistoryItem {
@@ -235,4 +252,70 @@ export interface CommitRiskReview {
   created_at: string;
   updated_at: string;
   cached?: boolean;
+  usage?: AiUsageMeta | null;
+}
+
+export interface AiUsageLogRow {
+  id: number;
+  feature: string;
+  step: string | null;
+  model: string;
+  status: 'success' | 'error' | 'timeout';
+  duration_ms: number;
+  prompt_tokens: number;
+  output_tokens: number;
+  thoughts_tokens: number;
+  cached_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  ref_type: string | null;
+  ref_id: number | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface AiUsageSummaryResponse {
+  usd_to_thb_rate: number;
+  kpis: {
+    total_requests: number;
+    success_requests: number;
+    error_requests: number;
+    prompt_tokens: number;
+    output_tokens: number;
+    thoughts_tokens: number;
+    cached_tokens: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+    projected_monthly_usd: number;
+    avg_duration_ms: number;
+    active_days: number;
+  };
+  by_feature: Array<{
+    feature: string;
+    requests: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+  }>;
+  by_model: Array<{
+    model: string;
+    requests: number;
+    prompt_tokens: number;
+    output_tokens: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+  }>;
+  by_day: Array<{
+    date: string;
+    requests: number;
+    total_tokens: number;
+    estimated_cost_usd: number;
+  }>;
+  logs: AiUsageLogRow[];
+  pricing_table: Array<{
+    prefix: string;
+    label: string;
+    input: number;
+    output: number;
+    cached: number;
+  }>;
 }

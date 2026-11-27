@@ -775,3 +775,52 @@ test('On-Demand Commit Risk Review caches result and respects force re-run', asy
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('AI Usage tracking calculates cost accurately and summarizes logs', async () => {
+  const { calculateCostUsd, recordAiUsage, getAiUsageSummary, clearAiUsageLogs } = await import(
+    '../src/services/aiUsageService.js'
+  );
+
+  // Verify pricing math (gemini-2.5-flash-lite: $0.10/1M in, $0.40/1M out+think)
+  const cost = calculateCostUsd('gemini-2.5-flash-lite', {
+    prompt_tokens: 1_000_000,
+    output_tokens: 500_000,
+    thoughts_tokens: 500_000,
+    cached_tokens: 0,
+  });
+  assert.equal(cost, 0.5);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-usage-test-'));
+  const dbPath = path.join(tmpDir, 'usage.db');
+  const app = await buildApp({ dbPath, logger: false });
+
+  try {
+    recordAiUsage({
+      feature: 'ai_chat',
+      step: 'synthesize',
+      model: 'gemini-3.6-flash',
+      status: 'success',
+      duration_ms: 1250,
+      response: {
+        usageMetadata: {
+          promptTokenCount: 2000,
+          candidatesTokenCount: 500,
+          thoughtsTokenCount: 100,
+          totalTokenCount: 2600,
+        },
+      },
+    });
+
+    const summary = getAiUsageSummary({ days: 30 });
+    assert.equal(summary.kpis.total_requests, 1);
+    assert.equal(summary.kpis.total_tokens, 2600);
+    assert.ok(summary.kpis.estimated_cost_usd > 0);
+    assert.equal(summary.by_feature[0].feature, 'ai_chat');
+
+    clearAiUsageLogs();
+    assert.equal(getAiUsageSummary({ days: 30 }).kpis.total_requests, 0);
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

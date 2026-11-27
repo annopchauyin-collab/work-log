@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { CommitRiskLevel, CommitRiskReview, WorkItem } from '../types';
+import { AiUsageBadge } from './AiUsageBadge';
 
 interface CommitRiskModalProps {
   open: boolean;
@@ -231,10 +232,13 @@ export const CommitRiskModal: React.FC<CommitRiskModalProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className="text-[11px] opacity-75">
-                    {review.model_used || 'Gemini'} &bull; ตรวจ {review.diff_stats?.reviewed_files ?? 0}/
-                    {review.diff_stats?.total_files ?? 0} ไฟล์
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] opacity-75">
+                      {review.model_used || 'Gemini'} &bull; ตรวจ {review.diff_stats?.reviewed_files ?? 0}/
+                      {review.diff_stats?.total_files ?? 0} ไฟล์
+                    </span>
+                    {review.usage && <AiUsageBadge usage={review.usage} />}
+                  </div>
                 </div>
                 <p className="text-sm leading-relaxed">{review.summary}</p>
                 {review.diff_stats?.truncated && (

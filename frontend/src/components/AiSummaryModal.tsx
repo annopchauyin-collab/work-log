@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Loader2, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { AiSummarizeResponse, WorkItemFilters } from '../types';
+import { AiUsageBadge } from './AiUsageBadge';
 
 interface AiSummaryModalProps {
   open: boolean;
@@ -111,13 +112,16 @@ export const AiSummaryModal: React.FC<AiSummaryModalProps> = ({ open, filters, o
 
           {result && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>
-                  วิเคราะห์จาก {result.item_count} รายการ
-                  {result.date_range.start_date || result.date_range.end_date
-                    ? ` (${result.date_range.start_date || '...'} ถึง ${result.date_range.end_date || '...'})`
-                    : ''}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    วิเคราะห์จาก {result.item_count} รายการ
+                    {result.date_range.start_date || result.date_range.end_date
+                      ? ` (${result.date_range.start_date || '...'} ถึง ${result.date_range.end_date || '...'})`
+                      : ''}
+                  </span>
+                  {result.usage && <AiUsageBadge usage={result.usage} />}
+                </div>
                 <button
                   type="button"
                   onClick={handleCopy}

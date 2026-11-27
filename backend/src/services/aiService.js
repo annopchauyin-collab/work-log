@@ -12,6 +12,7 @@ import {
   extractSystemNames,
   formatThaiShortDate,
 } from './aiPrompts.js';
+import { aggregateUsageSummaries, recordAiUsage } from './aiUsageService.js';
 
 function getClient(injectedClient) {
   if (injectedClient) return injectedClient;
@@ -26,14 +27,36 @@ function getClient(injectedClient) {
 export const HIGH_PRIORITY_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 export const LOW_PRIORITY_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 
-export async function generateWithModels(client, models, params) {
+export async function generateWithModels(client, models, params, meta = {}) {
   let lastError = null;
   for (let i = 0; i < models.length; i++) {
     const model = models[i];
+    const started = Date.now();
     try {
-      return await client.models.generateContent({ ...params, model });
+      const response = await client.models.generateContent({ ...params, model });
+      const usage = recordAiUsage({
+        feature: meta.feature || 'ai_general',
+        step: meta.step || null,
+        model: response?.modelVersion || model,
+        status: 'success',
+        duration_ms: Date.now() - started,
+        response,
+        ref_type: meta.ref_type || null,
+        ref_id: meta.ref_id ?? null,
+      });
+      return { response, modelUsed: response?.modelVersion || model, usage };
     } catch (err) {
       lastError = err;
+      recordAiUsage({
+        feature: meta.feature || 'ai_general',
+        step: meta.step || null,
+        model,
+        status: err?.name === 'TimeoutError' ? 'timeout' : 'error',
+        duration_ms: Date.now() - started,
+        ref_type: meta.ref_type || null,
+        ref_id: meta.ref_id ?? null,
+        error_message: err?.message || 'AI request failed',
+      });
       if (i === models.length - 1) throw lastError;
     }
   }
@@ -111,17 +134,24 @@ export async function summarizeWorkItems(params, { aiClient = null } = {}) {
     JSON.stringify(compactItems),
   ].join('\n\n');
 
-  const response = await generateWithModels(client, HIGH_PRIORITY_MODELS, {
-    contents: prompt,
-    config: {
-      systemInstruction,
+  const { response, modelUsed, usage } = await generateWithModels(
+    client,
+    HIGH_PRIORITY_MODELS,
+    {
+      contents: prompt,
+      config: {
+        systemInstruction,
+      },
     },
-  });
+    { feature: 'summarize', step: tone }
+  );
 
   return {
     summary_markdown: response.text || 'ไม่สามารถสร้างสรุปได้ในขณะนี้',
     item_count: items.length,
     date_range: dateRange,
+    model_used: modelUsed,
+    usage,
   };
 }
 
@@ -220,14 +250,19 @@ ${categoryListText}
 ${sanitizeText(message)}
 """`;
 
-  const step1Res = await generateWithModels(client, LOW_PRIORITY_MODELS, {
-    contents: step1Prompt,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: CHAT_STEP1_SCHEMA,
-      temperature: 0.1,
+  const { response: step1Res, usage: step1Usage } = await generateWithModels(
+    client,
+    LOW_PRIORITY_MODELS,
+    {
+      contents: step1Prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: CHAT_STEP1_SCHEMA,
+        temperature: 0.1,
+      },
     },
-  });
+    { feature: 'ai_chat', step: 'route_extract' }
+  );
 
   let parsed;
   try {
@@ -248,6 +283,7 @@ ${sanitizeText(message)}
         category_created: false,
         categories_created: [],
         answer_markdown: 'ยังไม่พบรายละเอียดงานที่ชัดเจนพอจะบันทึกได้ ลองระบุชื่องานหรือรายละเอียดเพิ่มอีกนิดนะครับ',
+        usage: aggregateUsageSummaries([step1Usage]),
       };
     }
 
@@ -289,6 +325,7 @@ ${sanitizeText(message)}
       category_created: createdCategories.length > 0,
       categories_created: createdCategories,
       answer_markdown: `บันทึกงานเรียบร้อยแล้ว ${createdItems.length} รายการ:\n${lines.join('\n')}`,
+      usage: aggregateUsageSummaries([step1Usage]),
     };
   }
 
@@ -318,6 +355,7 @@ ${sanitizeText(message)}
       answer_markdown: 'ไม่พบรายการงานที่ตรงกับเงื่อนไขที่ค้นหาครับ ลองขยายช่วงเวลาหรือเปลี่ยนคำค้นหาดูได้นะครับ',
       applied_filters: appliedFilters,
       matched_count: 0,
+      usage: aggregateUsageSummaries([step1Usage]),
     };
   }
 
@@ -334,18 +372,24 @@ ${sanitizeText(message)}
     JSON.stringify(compactItems),
   ].join('\n\n');
 
-  const step2Res = await generateWithModels(client, HIGH_PRIORITY_MODELS, {
-    contents: step2Prompt,
-    config: {
-      systemInstruction,
+  const { response: step2Res, usage: step2Usage } = await generateWithModels(
+    client,
+    HIGH_PRIORITY_MODELS,
+    {
+      contents: step2Prompt,
+      config: {
+        systemInstruction,
+      },
     },
-  });
+    { feature: 'ai_chat', step: 'synthesize' }
+  );
 
   return {
     intent: 'QUERY',
     answer_markdown: step2Res.text || 'ไม่สามารถสรุปคำตอบได้ในขณะนี้',
     applied_filters: appliedFilters,
     matched_count: matched.length,
+    usage: aggregateUsageSummaries([step1Usage, step2Usage]),
   };
 }
 

@@ -4,6 +4,7 @@ import { getDb } from '../db/index.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { listWorkItems } from './workItemService.js';
 import { syncAllRepositories } from './gitSyncService.js';
+import { recordAiUsage } from './aiUsageService.js';
 import {
   buildSummarySystemInstruction,
   extractSystemNames,
@@ -34,6 +35,7 @@ async function generateContentWithFallback(ai, params, timeoutMs = env.geminiTim
     const model = FALLBACK_MODELS[i];
     console.log(`[AI] กำลังส่งข้อมูลไปยังโมเดล: ${model} (ลำดับที่ ${i + 1}/${FALLBACK_MODELS.length})...`);
 
+    const started = Date.now();
     try {
       let timer;
       const timeoutPromise = new Promise((_, reject) => {
@@ -54,10 +56,27 @@ async function generateContentWithFallback(ai, params, timeoutMs = env.geminiTim
         clearTimeout(timer);
       });
 
-      console.log(`[AI] โมเดล ${model} ประมวลผลสำเร็จ`);
-      return { response, modelUsed: model };
+      const modelUsed = response?.modelVersion || model;
+      recordAiUsage({
+        feature: 'weekly_digest',
+        step: 'digest',
+        model: modelUsed,
+        status: 'success',
+        duration_ms: Date.now() - started,
+        response,
+      });
+      console.log(`[AI] โมเดล ${modelUsed} ประมวลผลสำเร็จ`);
+      return { response, modelUsed };
     } catch (err) {
       lastError = err;
+      recordAiUsage({
+        feature: 'weekly_digest',
+        step: 'digest',
+        model,
+        status: err?.name === 'TimeoutError' ? 'timeout' : 'error',
+        duration_ms: Date.now() - started,
+        error_message: err?.message || 'Weekly digest AI call failed',
+      });
       console.warn(`[AI เตือน] โมเดล ${model} เกิดข้อผิดพลาด (${err.name || 'Error'}: ${err.message})`);
       if (i < FALLBACK_MODELS.length - 1) {
         console.warn(`[AI] กำลังสลับไปยังโมเดลสำรองถัดไป: ${FALLBACK_MODELS[i + 1]}...`);

@@ -190,7 +190,7 @@ export async function handleGrafanaWebhook(payload, { aiClient = null } = {}) {
         rawText,
       ].join('\n\n');
 
-      const res = await generateWithModels(client, LOW_PRIORITY_MODELS, {
+      const { response: res } = await generateWithModels(client, LOW_PRIORITY_MODELS, {
         contents: prompt,
         config: {
           systemInstruction: `
@@ -205,7 +205,7 @@ export async function handleGrafanaWebhook(payload, { aiClient = null } = {}) {
   • [ขั้นตอนที่ 2]
 `.trim(),
         },
-      });
+      }, { feature: 'grafana_webhook', step: status.toLowerCase() });
       aiAnalysis = (res.text || '').trim();
     }
   } catch (err) {

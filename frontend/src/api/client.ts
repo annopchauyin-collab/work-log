@@ -2,6 +2,7 @@ import type {
   AiChatHistoryItem,
   AiChatResponse,
   AiSummarizeResponse,
+  AiUsageSummaryResponse,
   AnalyticsOverview,
   AppNotification,
   Category,
@@ -231,6 +232,19 @@ export const api = {
     request<{ items: AiChatHistoryItem[] }>(`/api/ai/chat/history?limit=${limit}`),
   clearChatHistory: () =>
     request<{ cleared: boolean }>('/api/ai/chat/history', {
+      method: 'DELETE',
+    }),
+  getAiUsage: (params: { days?: number; feature?: string; model?: string; limit?: number } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.days !== undefined) sp.set('days', String(params.days));
+    if (params.feature) sp.set('feature', params.feature);
+    if (params.model) sp.set('model', params.model);
+    if (params.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request<AiUsageSummaryResponse>(`/api/ai/usage${qs ? `?${qs}` : ''}`);
+  },
+  clearAiUsage: () =>
+    request<{ cleared: boolean }>('/api/ai/usage', {
       method: 'DELETE',
     }),
 

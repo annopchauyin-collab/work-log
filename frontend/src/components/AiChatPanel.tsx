@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bot, CheckCircle2, Edit3, Loader2, Send, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { AiChatResponse, WorkItem } from '../types';
+import { AiUsageBadge } from './AiUsageBadge';
 
 interface ChatMessage {
   id: string;
@@ -206,11 +207,16 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
             >
               {m.text}
             </div>
-            {m.created_at && (
-              <span className="mt-0.5 px-1 text-[10px] text-slate-400">
-                {formatChatTime(m.created_at)}
-              </span>
-            )}
+            <div className="mt-0.5 px-1 flex flex-wrap items-center gap-1.5">
+              {m.created_at && (
+                <span className="text-[10px] text-slate-400">
+                  {formatChatTime(m.created_at)}
+                </span>
+              )}
+              {m.role === 'assistant' && m.data?.usage && (
+                <AiUsageBadge usage={m.data.usage} />
+              )}
+            </div>
 
             {m.data?.intent === 'QUERY' && m.data.applied_filters && (
               <div className="mt-1.5 flex flex-wrap gap-1 max-w-[92%]">

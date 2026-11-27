@@ -6,6 +6,7 @@ import {
   saveChatMessage,
   summarizeWorkItems,
 } from '../services/aiService.js';
+import { clearAiUsageLogs, getAiUsageSummary } from '../services/aiUsageService.js';
 
 const summarizeSchema = z.object({
   start_date: z.string().optional(),
@@ -25,6 +26,23 @@ const chatSchema = z.object({
 });
 
 export async function aiRoutes(fastify, opts = {}) {
+  fastify.get('/api/ai/usage', async (request) => {
+    const q = request.query || {};
+    return getAiUsageSummary({
+      days: q.days !== undefined ? Number(q.days) : 30,
+      start_date: q.start_date || null,
+      end_date: q.end_date || null,
+      feature: q.feature || null,
+      model: q.model || null,
+      limit: q.limit ? Number(q.limit) : 100,
+    });
+  });
+
+  fastify.delete('/api/ai/usage', async () => {
+    clearAiUsageLogs();
+    return { cleared: true };
+  });
+
   fastify.post('/api/ai/summarize', async (request, reply) => {
     const parsed = summarizeSchema.safeParse(request.body || {});
     if (!parsed.success) {

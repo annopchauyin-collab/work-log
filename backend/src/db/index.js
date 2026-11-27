@@ -161,6 +161,29 @@ export function initDatabase(dbPath) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_commit_risk_reviews_level ON commit_risk_reviews(risk_level);
+
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      feature TEXT NOT NULL,
+      step TEXT,
+      model TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('success', 'error', 'timeout')),
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      thoughts_tokens INTEGER NOT NULL DEFAULT 0,
+      cached_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      estimated_cost_usd REAL NOT NULL DEFAULT 0,
+      ref_type TEXT,
+      ref_id INTEGER,
+      error_message TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_created ON ai_usage_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_feature ON ai_usage_logs(feature);
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_ref ON ai_usage_logs(ref_type, ref_id);
   `);
 
   const workItemCols = db.prepare('PRAGMA table_info(work_items)').all();

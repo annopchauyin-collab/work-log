@@ -38,6 +38,7 @@ export const env = {
   geminiLiteModel: process.env.GEMINI_LITE_MODEL || 'gemini-3.5-flash-lite',
   geminiReviewModel: process.env.GEMINI_REVIEW_MODEL || '',
   geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS || 60000),
+  usdToThbRate: Number(process.env.USD_TO_THB_RATE || 35),
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramChatAdminId: process.env.TELEGRAM_CHAT_ADMIN_ID || '',
   notifyChannels: String(process.env.NOTIFY_CHANNELS || 'fcm,telegram')

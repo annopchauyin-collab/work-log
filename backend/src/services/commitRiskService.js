@@ -11,6 +11,7 @@ import { decryptSecret } from '../utils/crypto.js';
 import { sanitizeErrorMessage, sanitizeText } from '../utils/sanitize.js';
 import { getRepositoryById } from './repoService.js';
 import { getWorkItemById } from './workItemService.js';
+import { getLatestUsageForRef, recordAiUsage } from './aiUsageService.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_CHARS = 75000;
@@ -363,16 +364,19 @@ const RISK_REVIEW_SCHEMA = {
   required: ['risk_level', 'summary', 'findings', 'deploy_checklist'],
 };
 
-async function generateRiskReviewWithFallback(aiClient, prompt, systemInstruction) {
+async function generateRiskReviewWithFallback(aiClient, prompt, systemInstruction, workItemId) {
   const models = getReviewFallbackModels();
   let lastErr = null;
 
   for (const model of models) {
     let timer;
+    const started = Date.now();
     try {
       const timeoutPromise = new Promise((_, reject) => {
         timer = setTimeout(() => {
-          reject(new Error(`Gemini review timed out after ${env.geminiTimeoutMs / 1000}s on ${model}`));
+          const tErr = new Error(`Gemini review timed out after ${env.geminiTimeoutMs / 1000}s on ${model}`);
+          tErr.name = 'TimeoutError';
+          reject(tErr);
         }, env.geminiTimeoutMs);
       });
 
@@ -390,9 +394,31 @@ async function generateRiskReviewWithFallback(aiClient, prompt, systemInstructio
         timeoutPromise,
       ]).finally(() => clearTimeout(timer));
 
-      return { parsed: JSON.parse(response.text), modelUsed: model };
+      const parsed = JSON.parse(response.text);
+      const modelUsed = response?.modelVersion || model;
+      const usage = recordAiUsage({
+        feature: 'commit_risk',
+        step: 'analyze_diff',
+        model: modelUsed,
+        status: 'success',
+        duration_ms: Date.now() - started,
+        response,
+        ref_type: 'work_item',
+        ref_id: workItemId,
+      });
+      return { parsed, modelUsed, usage };
     } catch (err) {
       lastErr = err;
+      recordAiUsage({
+        feature: 'commit_risk',
+        step: 'analyze_diff',
+        model,
+        status: err?.name === 'TimeoutError' ? 'timeout' : 'error',
+        duration_ms: Date.now() - started,
+        ref_type: 'work_item',
+        ref_id: workItemId,
+        error_message: err?.message || 'Commit risk review failed',
+      });
     }
   }
 
@@ -431,7 +457,12 @@ export function getCommitRiskReview(workItemId) {
   const row = db
     .prepare('SELECT * FROM commit_risk_reviews WHERE work_item_id = ?')
     .get(Number(workItemId));
-  return mapReviewRow(row);
+  const mapped = mapReviewRow(row);
+  if (!mapped) return null;
+  return {
+    ...mapped,
+    usage: getLatestUsageForRef('work_item', Number(workItemId)),
+  };
 }
 
 export async function analyzeCommitRisk(workItemId, { force = false, aiClient = null } = {}) {
@@ -548,7 +579,7 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
       .filter(Boolean)
       .join('\n\n');
 
-    const { parsed, modelUsed } = await generateRiskReviewWithFallback(client, prompt, systemInstruction);
+    const { parsed, modelUsed } = await generateRiskReviewWithFallback(client, prompt, systemInstruction, id);
 
     const nowIso = new Date().toISOString();
     const db = getDb();
