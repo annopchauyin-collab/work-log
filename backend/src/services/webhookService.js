@@ -119,31 +119,54 @@ function formatGrafanaPayload(payload = {}) {
     alerts[0]?.labels?.alertname ||
     'Grafana Alert';
 
+  // ดึงรายละเอียด Error Log หลักจาก Annotations (เช่น description หรือ summary)
+  const mainLog =
+    payload.commonAnnotations?.description ||
+    alerts[0]?.annotations?.description ||
+    payload.commonAnnotations?.summary ||
+    alerts[0]?.annotations?.summary ||
+    '';
+
   const parts = [];
-  if (payload.message) parts.push(`ข้อความ: ${payload.message}`);
-  if (payload.commonLabels && Object.keys(payload.commonLabels).length > 0) {
-    parts.push(`Labels: ${JSON.stringify(payload.commonLabels)}`);
-  }
-  if (payload.commonAnnotations && Object.keys(payload.commonAnnotations).length > 0) {
-    parts.push(`Annotations: ${JSON.stringify(payload.commonAnnotations)}`);
+
+  // 1. ถ้ามี Log / Error หลัก ให้แสดงเป็นหัวข้อแรกเพียงครั้งเดียว (ไม่ซ้ำซ้อน)
+  if (mainLog) {
+    parts.push(`[Log / รายละเอียด Error]\n${mainLog.trim()}`);
+  } else if (payload.message) {
+    parts.push(`[ข้อความ Alert]\n${payload.message.trim()}`);
   }
 
-  if (alerts.length > 0) {
-    alerts.slice(0, 5).forEach((a, idx) => {
-      const aSummary = a.annotations?.summary || a.annotations?.description || '';
-      const aValues = a.valueString || (a.values ? JSON.stringify(a.values) : '');
-      const aLabels = a.labels ? JSON.stringify(a.labels) : '';
-      parts.push(
-        `[Alert #${idx + 1} (${a.status || status})] ${aSummary}\nLabels: ${aLabels}${
-          aValues ? `\nValues: ${aValues}` : ''
-        }`.trim()
-      );
+  // 2. ดึง Labels สำคัญ (เช่น instance, job, severity, trace_id ฯลฯ)
+  const labels = payload.commonLabels || alerts[0]?.labels || {};
+  const labelEntries = Object.entries(labels).filter(([k]) => k !== 'alertname');
+  if (labelEntries.length > 0) {
+    parts.push(`[Labels]\n${labelEntries.map(([k, v]) => `• ${k}: ${v}`).join('\n')}`);
+  }
+
+  // 3. กรณีมีหลาย Alert ในกลุ่มเดียวกัน (เช่น Alert #2, #3)
+  if (alerts.length > 1) {
+    const extraAlerts = [];
+    alerts.slice(1, 4).forEach((a, idx) => {
+      const aText = a.annotations?.summary || a.annotations?.description || '';
+      if (aText && aText !== mainLog) {
+        extraAlerts.push(`• Alert #${idx + 2}: ${aText}`);
+      }
     });
-  } else if (payload.error || payload.error_log) {
-    parts.push(String(payload.error || payload.error_log));
+    if (extraAlerts.length > 0) {
+      parts.push(`[Alert อื่นๆ ในชุดเดียวกัน (${alerts.length} รายการ)]\n${extraAlerts.join('\n')}`);
+    }
   }
 
-  const rawText = sanitizeText(parts.join('\n\n') || JSON.stringify(payload)).slice(0, 6000);
+  // Fallback กรณีไม่มี annotations หรือ message
+  if (parts.length === 0) {
+    if (payload.error || payload.error_log) {
+      parts.push(String(payload.error || payload.error_log));
+    } else {
+      parts.push(JSON.stringify(payload, null, 2));
+    }
+  }
+
+  const rawText = sanitizeText(parts.join('\n\n')).slice(0, 6000);
   return { status, title: String(title).trim(), rawText };
 }
 
