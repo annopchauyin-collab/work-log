@@ -72,6 +72,8 @@ export interface WorkItem {
   created_at: string;
   updated_at: string;
   category_created?: boolean;
+  risk_level?: CommitRiskLevel | null;
+  risk_reviewed_at?: string | null;
 }
 
 export interface WorkItemFilters {
@@ -199,4 +201,38 @@ export interface WorkCalendarResponse {
   max_span_days: number;
   days: CalendarDayBucket[];
   items: CalendarWorkItem[];
+}
+
+export type CommitRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export interface CommitRiskFinding {
+  severity: CommitRiskLevel;
+  category: 'breaking_change' | 'security' | 'performance' | 'edge_case' | 'config_deploy';
+  certainty: 'confirmed_from_diff' | 'needs_verification';
+  file_path: string;
+  title: string;
+  detail: string;
+  suggestion: string;
+}
+
+export interface CommitRiskReview {
+  id: number;
+  work_item_id: number;
+  repository_id: number | null;
+  commit_hash: string;
+  risk_level: CommitRiskLevel;
+  summary: string;
+  findings: CommitRiskFinding[];
+  deploy_checklist: string[];
+  diff_stats: {
+    total_files: number;
+    reviewed_files: number;
+    skipped_files?: Array<{ file: string; reason: string }>;
+    truncated?: boolean;
+    diff_chars?: number;
+  };
+  model_used: string | null;
+  created_at: string;
+  updated_at: string;
+  cached?: boolean;
 }

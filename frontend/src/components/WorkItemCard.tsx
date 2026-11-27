@@ -10,8 +10,10 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
-import type { WorkItem, WorkItemStatus } from '../types';
+import type { CommitRiskLevel, WorkItem, WorkItemStatus } from '../types';
 
 interface WorkItemCardProps {
   item: WorkItem;
@@ -19,6 +21,7 @@ interface WorkItemCardProps {
   onChangeStatus: (item: WorkItem, status: WorkItemStatus) => void;
   onEdit: (item: WorkItem) => void;
   onDelete: (item: WorkItem) => void;
+  onAnalyzeRisk?: (item: WorkItem) => void;
 }
 
 const STATUS_BADGE: Record<WorkItemStatus, { label: string; cls: string; icon: React.ReactNode }> = {
@@ -39,6 +42,13 @@ const STATUS_BADGE: Record<WorkItemStatus, { label: string; cls: string; icon: R
   },
 };
 
+const RISK_BADGE_CLS: Record<CommitRiskLevel, string> = {
+  LOW: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100',
+  MEDIUM: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100',
+  HIGH: 'bg-orange-50 text-orange-800 border-orange-200 hover:bg-orange-100',
+  CRITICAL: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100',
+};
+
 const NEXT_STATUS: Record<WorkItemStatus, WorkItemStatus> = {
   done: 'in_progress',
   in_progress: 'blocker',
@@ -51,6 +61,7 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
   onChangeStatus,
   onEdit,
   onDelete,
+  onAnalyzeRisk,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const statusMeta = STATUS_BADGE[item.status] || STATUS_BADGE.done;
@@ -103,6 +114,30 @@ export const WorkItemCard: React.FC<WorkItemCardProps> = ({
               {statusMeta.icon}
               {statusMeta.label}
             </button>
+
+            {item.source_type === 'git' && onAnalyzeRisk && (
+              <button
+                type="button"
+                onClick={() => onAnalyzeRisk(item)}
+                title={
+                  item.risk_level
+                    ? 'เปิดดูผลวิเคราะห์ความเสี่ยงที่บันทึกไว้'
+                    : 'ให้ AI วิเคราะห์ความเสี่ยงจาก git diff ของ Commit นี้'
+                }
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium transition ${
+                  item.risk_level
+                    ? RISK_BADGE_CLS[item.risk_level]
+                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                }`}
+              >
+                {item.risk_level === 'LOW' ? (
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                ) : (
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                )}
+                {item.risk_level ? `ความเสี่ยง: ${item.risk_level}` : 'วิเคราะห์ความเสี่ยง'}
+              </button>
+            )}
           </div>
 
           <h3 className="text-sm sm:text-base font-semibold text-slate-900 break-words">

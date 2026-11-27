@@ -5,6 +5,11 @@ import {
   listWorkItems,
   updateWorkItem,
 } from '../services/workItemService.js';
+import {
+  analyzeCommitRisk,
+  getCommitRiskReview,
+  sendCommitRiskToTelegram,
+} from '../services/commitRiskService.js';
 
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
 const timeRegex = /^\d{2}:\d{2}(:\d{2})?$/;
@@ -83,5 +88,20 @@ export async function workItemRoutes(fastify) {
     const deleted = deleteWorkItem(request.params.id);
     if (!deleted) return reply.code(404).send({ error: 'Work item not found.' });
     return { deleted: true };
+  });
+
+  fastify.get('/api/work-items/:id/risk-review', async (request, reply) => {
+    const review = getCommitRiskReview(request.params.id);
+    if (!review) return reply.code(404).send({ error: 'Risk review not found.' });
+    return review;
+  });
+
+  fastify.post('/api/work-items/:id/analyze-risk', async (request) => {
+    const force = Boolean(request.body?.force);
+    return analyzeCommitRisk(request.params.id, { force });
+  });
+
+  fastify.post('/api/work-items/:id/risk-review/telegram', async (request) => {
+    return sendCommitRiskToTelegram(request.params.id);
   });
 }

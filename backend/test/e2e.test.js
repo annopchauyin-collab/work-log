@@ -660,3 +660,118 @@ test('Analytics Overview & Hybrid Work Calendar (Option C, 7-working-day cap)', 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('On-Demand Commit Risk Review caches result and respects force re-run', async () => {
+  const { analyzeCommitRisk, getCommitRiskReview, getFilePriority, isIgnoredDiffFile } = await import(
+    '../src/services/commitRiskService.js'
+  );
+
+  // Priority & ignore helpers
+  assert.equal(getFilePriority('backend/src/routes/auth.js'), 1);
+  assert.equal(getFilePriority('kubernetes/deployment.yaml'), 1);
+  assert.equal(getFilePriority('frontend/src/pages/DashboardPage.tsx'), 2);
+  assert.equal(getFilePriority('README.md'), 3);
+  assert.equal(isIgnoredDiffFile('frontend/package-lock.json'), true);
+  assert.equal(isIgnoredDiffFile('backend/src/services/authService.js'), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-risk-test-'));
+  const dbPath = path.join(tmpDir, 'risk.db');
+  const localRepoPath = createLocalGitRepo(tmpDir);
+  const app = await buildApp({ dbPath, logger: false });
+
+  try {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: process.env.AUTH_PASSWORD || 'admin1234' },
+    });
+    const { token } = loginRes.json();
+    const authHeaders = { authorization: `Bearer ${token}` };
+
+    const proj = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/projects',
+        headers: authHeaders,
+        payload: { name: 'Risk Demo', slug: 'risk-demo', color: '#6366F1' },
+      })
+    ).json();
+
+    const repo = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/repositories',
+        headers: authHeaders,
+        payload: {
+          project_id: proj.id,
+          name: 'Risk Repo',
+          repo_url: localRepoPath,
+          branch: 'main',
+          auth_type: 'none',
+          author_emails: 'annop@company.local',
+        },
+      })
+    ).json();
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/repositories/${repo.id}/sync`,
+      headers: authHeaders,
+      payload: { since_days: 30 },
+    });
+
+    const items = (
+      await app.inject({ method: 'GET', url: '/api/work-items?source_type=git', headers: authHeaders })
+    ).json().items;
+    assert.ok(items.length >= 1);
+    const target = items[0];
+
+    let mockCalls = 0;
+    const mockAi = {
+      models: {
+        async generateContent() {
+          mockCalls += 1;
+          return {
+            text: JSON.stringify({
+              risk_level: 'MEDIUM',
+              summary: 'แก้ไข logic วันที่และเพิ่ม endpoint ใหม่ ควรทดสอบ timezone',
+              findings: [
+                {
+                  severity: 'MEDIUM',
+                  category: 'edge_case',
+                  certainty: 'confirmed_from_diff',
+                  file_path: 'fix.js',
+                  title: 'ตรวจสอบ edge case การกรองวันที่',
+                  detail: 'หากส่งวันที่ว่างอาจต้องมีค่า fallback',
+                  suggestion: 'เพิ่มการตรวจค่า null ก่อนแปลงวันที่',
+                },
+              ],
+              deploy_checklist: ['ทดสอบการกรองวันที่บนหน้าเว็บหลัง Deploy'],
+            }),
+          };
+        },
+      },
+    };
+
+    const first = await analyzeCommitRisk(target.id, { aiClient: mockAi });
+    assert.equal(first.risk_level, 'MEDIUM');
+    assert.equal(first.cached, false);
+    assert.equal(mockCalls, 1);
+
+    // Second call without force must return cached DB record without calling Gemini again
+    const second = await analyzeCommitRisk(target.id, { aiClient: mockAi });
+    assert.equal(second.cached, true);
+    assert.equal(mockCalls, 1);
+
+    // Force re-run calls Gemini again
+    const third = await analyzeCommitRisk(target.id, { force: true, aiClient: mockAi });
+    assert.equal(third.cached, false);
+    assert.equal(mockCalls, 2);
+
+    const fetched = getCommitRiskReview(target.id);
+    assert.equal(fetched.risk_level, 'MEDIUM');
+  } finally {
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

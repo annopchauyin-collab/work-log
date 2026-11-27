@@ -24,10 +24,13 @@ const BASE_SELECT = `
     wi.updated_at,
     p.name AS project_name,
     p.slug AS project_slug,
-    p.color AS project_color
+    p.color AS project_color,
+    crr.risk_level AS risk_level,
+    crr.updated_at AS risk_reviewed_at
   FROM work_items wi
   JOIN categories c ON c.id = wi.category_id
   LEFT JOIN projects p ON p.id = wi.project_id
+  LEFT JOIN commit_risk_reviews crr ON crr.work_item_id = wi.id
 `;
 
 function mapWorkItem(row) {

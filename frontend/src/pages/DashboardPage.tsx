@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot, GitBranch, ListTodo, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
-import type { Category, Project, WorkItem, WorkItemFilters, WorkItemStatus } from '../types';
+import type { Category, CommitRiskLevel, Project, WorkItem, WorkItemFilters, WorkItemStatus } from '../types';
 import { FilterBar } from '../components/FilterBar';
 import { WorkItemCard } from '../components/WorkItemCard';
 import { WorkItemModal } from '../components/WorkItemModal';
 import { AiSummaryModal } from '../components/AiSummaryModal';
+import { CommitRiskModal } from '../components/CommitRiskModal';
 import { AiChatPanel } from '../components/AiChatPanel';
 
 function formatIso(d: Date) {
@@ -49,6 +50,7 @@ export const DashboardPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<WorkItem | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [riskTargetItem, setRiskTargetItem] = useState<WorkItem | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [mobileView, setMobileView] = useState<'timeline' | 'chat'>('timeline');
@@ -305,6 +307,7 @@ export const DashboardPage: React.FC = () => {
                   setModalOpen(true);
                 }}
                 onDelete={handleDelete}
+                onAnalyzeRisk={(it) => setRiskTargetItem(it)}
               />
             ))}
           </div>
@@ -341,6 +344,17 @@ export const DashboardPage: React.FC = () => {
         open={summaryOpen}
         filters={filters}
         onClose={() => setSummaryOpen(false)}
+      />
+
+      <CommitRiskModal
+        open={Boolean(riskTargetItem)}
+        item={riskTargetItem}
+        onClose={() => setRiskTargetItem(null)}
+        onReviewed={(workItemId: number, riskLevel: CommitRiskLevel) => {
+          setItems((prev) =>
+            prev.map((it) => (it.id === workItemId ? { ...it, risk_level: riskLevel } : it))
+          );
+        }}
       />
     </div>
   );

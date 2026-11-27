@@ -36,6 +36,7 @@ export const env = {
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
   geminiLiteModel: process.env.GEMINI_LITE_MODEL || 'gemini-3.5-flash-lite',
+  geminiReviewModel: process.env.GEMINI_REVIEW_MODEL || '',
   geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS || 60000),
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramChatAdminId: process.env.TELEGRAM_CHAT_ADMIN_ID || '',

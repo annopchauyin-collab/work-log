@@ -143,6 +143,24 @@ export function initDatabase(dbPath) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_app_notifications_created ON app_notifications(id DESC);
+
+    CREATE TABLE IF NOT EXISTS commit_risk_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_item_id INTEGER NOT NULL UNIQUE,
+      repository_id INTEGER,
+      commit_hash TEXT NOT NULL,
+      risk_level TEXT NOT NULL CHECK (risk_level IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL')),
+      summary TEXT NOT NULL,
+      findings_json TEXT NOT NULL,
+      checklist_json TEXT NOT NULL,
+      diff_stats_json TEXT NOT NULL,
+      model_used TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (work_item_id) REFERENCES work_items(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_commit_risk_reviews_level ON commit_risk_reviews(risk_level);
   `);
 
   const workItemCols = db.prepare('PRAGMA table_info(work_items)').all();

@@ -5,6 +5,7 @@ import type {
   AnalyticsOverview,
   AppNotification,
   Category,
+  CommitRiskReview,
   GitRepository,
   NotificationListResponse,
   Project,
@@ -193,6 +194,17 @@ export const api = {
     }),
   deleteWorkItem: (id: number) =>
     request<{ deleted: boolean }>(`/api/work-items/${id}`, { method: 'DELETE' }),
+  getCommitRiskReview: (id: number) =>
+    request<CommitRiskReview>(`/api/work-items/${id}/risk-review`),
+  analyzeCommitRisk: (id: number, force = false) =>
+    request<CommitRiskReview>(`/api/work-items/${id}/analyze-risk`, {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
+  sendCommitRiskToTelegram: (id: number) =>
+    request<{ sent: boolean; chunks: number }>(`/api/work-items/${id}/risk-review/telegram`, {
+      method: 'POST',
+    }),
 
   // AI
   summarize: (payload: {
