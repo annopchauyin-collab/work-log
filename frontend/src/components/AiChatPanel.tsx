@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, CheckCircle2, Edit3, Loader2, Send, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bot, CheckCircle2, Edit3, Loader2, Send, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import type { AiChatResponse, WorkItem } from '../types';
 
@@ -34,12 +34,14 @@ interface AiChatPanelProps {
   onWorkLogged: () => void;
   onEditItem: (item: WorkItem) => void;
   onUndoDeleteItem: (itemId: number) => Promise<void>;
+  onCloseMobile?: () => void;
 }
 
 export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   onWorkLogged,
   onEditItem,
   onUndoDeleteItem,
+  onCloseMobile,
 }) => {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -136,15 +138,26 @@ export const AiChatPanel: React.FC<AiChatPanelProps> = ({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col h-[calc(100dvh-220px)] min-h-[380px] lg:h-[calc(100dvh-140px)] lg:sticky lg:top-6">
-      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+    <div className="fixed inset-0 z-50 bg-white flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:static lg:inset-auto lg:z-auto lg:border lg:border-slate-200 lg:rounded-xl lg:shadow-sm lg:h-[calc(100dvh-6rem)] lg:pt-0 lg:pb-0">
+      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          {onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="กลับ"
+              className="lg:hidden inline-flex items-center gap-1 -ml-1.5 mr-0.5 px-2 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100 text-xs font-medium shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>กลับ</span>
+            </button>
+          )}
+          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
             <Bot className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900">AI Worklog Assistant</h2>
-            <p className="text-[11px] text-slate-500">ถามสรุปย้อนหลัง &bull; พิมพ์บันทึกงานอัตโนมัติ</p>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900 truncate">AI Worklog Assistant</h2>
+            <p className="text-[11px] text-slate-500 truncate">ถามสรุปย้อนหลัง &bull; พิมพ์บันทึกงานอัตโนมัติ</p>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
