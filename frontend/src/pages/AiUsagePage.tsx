@@ -25,6 +25,7 @@ const FEATURE_META: Record<string, { label: string; cls: string }> = {
   summarize: { label: 'สรุปงาน', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
   commit_risk: { label: 'ตรวจ Commit', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
   weekly_digest: { label: 'Weekly Digest', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  eqm_loki_daily: { label: 'EQM Loki Daily', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
   grafana_webhook: { label: 'Grafana Webhook', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
 };
 
@@ -166,6 +167,7 @@ export const AiUsagePage: React.FC = () => {
             <option value="summarize">สรุปงาน</option>
             <option value="commit_risk">ตรวจ Commit</option>
             <option value="weekly_digest">Weekly Digest</option>
+            <option value="eqm_loki_daily">EQM Loki Daily</option>
             <option value="grafana_webhook">Grafana Webhook</option>
           </select>
 

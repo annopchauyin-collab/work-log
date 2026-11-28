@@ -48,6 +48,11 @@ export const env = {
   firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
   firebaseVapidPublicKey: process.env.FIREBASE_VAPID_PUBLIC_KEY || '',
   webhookApiKey: process.env.WEBHOOK_API_KEY || '',
+  lokiUrl: process.env.LOKI_URL || 'http://loki:3100',
+  lokiQuery: process.env.LOKI_QUERY || '{container="eqm-app"}',
+  lokiTimeoutMs: Number(process.env.LOKI_TIMEOUT_MS || 30000),
+  lokiLimit: Number(process.env.LOKI_LIMIT || 50000),
+  lokiAiModel: process.env.LOKI_AI_MODEL || 'gemini-3.8-flash',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
   staticDir: process.env.STATIC_DIR || path.resolve(__dirname, '../../../frontend/dist'),
 };

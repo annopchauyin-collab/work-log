@@ -184,6 +184,17 @@ export function initDatabase(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_created ON ai_usage_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_feature ON ai_usage_logs(feature);
     CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_ref ON ai_usage_logs(ref_type, ref_id);
+
+    CREATE TABLE IF NOT EXISTS daily_log_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      log_date TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_by TEXT,
+      status TEXT NOT NULL DEFAULT 'resolved',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_daily_log_notes_date ON daily_log_notes(log_date);
   `);
 
   const workItemCols = db.prepare('PRAGMA table_info(work_items)').all();

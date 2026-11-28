@@ -89,7 +89,28 @@ async function generateContentWithFallback(ai, params, timeoutMs = env.geminiTim
   );
 }
 
-export async function sendToTelegram(message) {
+export function splitTelegramMessage(message, maxLength = 4000) {
+  let remaining = String(message || '');
+  if (!remaining) return [];
+  if (remaining.length <= maxLength) return [remaining];
+
+  const chunks = [];
+  while (remaining.length > maxLength) {
+    const slice = remaining.slice(0, maxLength);
+    let cutPos = slice.lastIndexOf('\n');
+    if (cutPos === -1 || cutPos < Math.floor(maxLength * 0.25)) {
+      cutPos = maxLength;
+    }
+    chunks.push(remaining.slice(0, cutPos));
+    remaining = remaining.slice(cutPos).replace(/^\s+/, '');
+  }
+  if (remaining.length > 0) {
+    chunks.push(remaining);
+  }
+  return chunks;
+}
+
+export async function sendToTelegram(message, { fetchImpl = fetch, chunkDelayMs = 200 } = {}) {
   const botToken = env.telegramBotToken;
   const chatId = env.telegramChatAdminId;
 
@@ -97,33 +118,46 @@ export async function sendToTelegram(message) {
     console.log(
       '[Telegram] ไม่ได้ระบุ TELEGRAM_BOT_TOKEN หรือ TELEGRAM_CHAT_ADMIN_ID (ข้ามการส่งเข้า Telegram)'
     );
-    return { sent: false, error: null };
+    return { sent: false, error: null, chunks: 0 };
+  }
+
+  const chunks = splitTelegramMessage(message, 4000);
+  if (chunks.length === 0) {
+    return { sent: false, error: null, chunks: 0 };
   }
 
   try {
-    console.log('[Telegram] กำลังส่งข้อความสรุปเข้า Telegram...');
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: message,
-      }),
-    });
+    console.log(
+      `[Telegram] กำลังส่งข้อความสรุปเข้า Telegram (${chunks.length} ข้อความ)...`
+    );
+    for (let i = 0; i < chunks.length; i++) {
+      const res = await fetchImpl(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: chunks[i],
+        }),
+      });
 
-    if (!res.ok) {
-      const errBody = await res.text();
-      const errMsg = `Telegram API ${res.status}: ${errBody}`;
-      console.error(`[Telegram] เกิดข้อผิดพลาด: ${errMsg}`);
-      return { sent: false, error: errMsg };
+      if (!res.ok) {
+        const errBody = await res.text();
+        const errMsg = `Telegram API ${res.status}: ${errBody}`;
+        console.error(`[Telegram] เกิดข้อผิดพลาด (chunk ${i + 1}/${chunks.length}): ${errMsg}`);
+        return { sent: false, error: errMsg, chunks: i };
+      }
+
+      if (i < chunks.length - 1 && chunkDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, chunkDelayMs));
+      }
     }
 
     console.log('[Telegram] ส่งข้อความสรุปเข้า Telegram สำเร็จเรียบร้อยแล้ว');
-    return { sent: true, error: null };
+    return { sent: true, error: null, chunks: chunks.length };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error(`[Telegram] ส่งไม่สำเร็จ: ${errMsg}`);
-    return { sent: false, error: errMsg };
+    return { sent: false, error: errMsg, chunks: 0 };
   }
 }
 

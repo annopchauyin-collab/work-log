@@ -7,6 +7,8 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "digest:weekly": "node src/jobs/weeklyDigest.js",
+    "digest:eqm-daily": "node src/jobs/dailyEqmLokiSummary.js",
+    "eqm:note": "node src/jobs/dailyLogNote.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
