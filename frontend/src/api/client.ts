@@ -285,6 +285,15 @@ export const api = {
     request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),
   markAllNotificationsRead: () =>
     request<{ ok: boolean; updated: number }>('/api/notifications/read-all', { method: 'POST' }),
+  deleteNotification: (id: number) =>
+    request<{ ok: boolean }>(`/api/notifications/${id}`, { method: 'DELETE' }),
+  deleteNotifications: (ids: number[]) =>
+    request<{ ok: boolean; deleted: number }>('/api/notifications/delete-batch', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+  clearAllNotifications: () =>
+    request<{ ok: boolean; deleted: number }>('/api/notifications', { method: 'DELETE' }),
   registerFcmToken: (token: string, device_label?: string) =>
     request<{ ok: boolean }>('/api/notifications/fcm-token', {
       method: 'POST',

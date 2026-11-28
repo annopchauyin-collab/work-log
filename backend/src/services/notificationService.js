@@ -135,6 +135,36 @@ export function markAllNotificationsRead() {
   return res.changes;
 }
 
+export function deleteNotification(id) {
+  const db = getDb();
+  const res = db.prepare('DELETE FROM app_notifications WHERE id = ?').run(Number(id));
+  return res.changes > 0;
+}
+
+export function deleteNotifications(ids = []) {
+  const cleanIds = Array.from(
+    new Set(
+      (Array.isArray(ids) ? ids : [])
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n > 0)
+    )
+  );
+  if (cleanIds.length === 0) return 0;
+
+  const db = getDb();
+  const placeholders = cleanIds.map(() => '?').join(', ');
+  const res = db
+    .prepare(`DELETE FROM app_notifications WHERE id IN (${placeholders})`)
+    .run(...cleanIds);
+  return res.changes;
+}
+
+export function clearAllNotifications() {
+  const db = getDb();
+  const res = db.prepare('DELETE FROM app_notifications').run();
+  return res.changes;
+}
+
 export async function sendFcmPush({ title, body, data = {} }) {
   const messaging = getMessaging();
   if (!messaging) {

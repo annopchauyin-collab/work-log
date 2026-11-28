@@ -5,10 +5,12 @@ import {
   BellRing,
   Check,
   CheckCheck,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Copy,
   Loader2,
+  Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -46,6 +48,9 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
 }) => {
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [deleting, setDeleting] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
   const [pushNotice, setPushNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [permissionState, setPermissionState] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -62,9 +67,79 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
     if (open && typeof window !== 'undefined' && 'Notification' in window) {
       setPermissionState(Notification.permission);
     }
+    if (!open) {
+      setSelectMode(false);
+      setSelectedIds(new Set());
+    }
   }, [open]);
 
   if (!open) return null;
+
+  const toggleSelect = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allSelected = notifications.length > 0 && selectedIds.size === notifications.length;
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(notifications.map((n) => n.id)));
+    }
+  };
+
+  const handleDeleteOne = async (item: AppNotification) => {
+    if (!window.confirm(`ต้องการลบการแจ้งเตือน "${item.title}" ใช่หรือไม่?`)) return;
+    setDeleting(true);
+    try {
+      await api.deleteNotification(item.id);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+      await onRefresh();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (!window.confirm(`ต้องการลบการแจ้งเตือนที่เลือก ${ids.length} รายการใช่หรือไม่?`)) return;
+    setDeleting(true);
+    try {
+      await api.deleteNotifications(ids);
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      await onRefresh();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleClearAll = async () => {
+    if (notifications.length === 0) return;
+    if (!window.confirm(`ต้องการล้างการแจ้งเตือนทั้งหมด (${notifications.length} รายการ) ใช่หรือไม่?`)) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await api.clearAllNotifications();
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      await onRefresh();
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const toggleExpand = async (item: AppNotification) => {
     setExpandedIds((prev) => {
@@ -154,7 +229,25 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               )}
             </button>
 
-            {unreadCount > 0 && (
+            {notifications.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode((v) => !v);
+                  setSelectedIds(new Set());
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition ${
+                  selectMode
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                    : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                {selectMode ? 'เสร็จสิ้น' : 'เลือก'}
+              </button>
+            )}
+
+            {unreadCount > 0 && !selectMode && (
               <button
                 type="button"
                 onClick={handleMarkAllRead}
@@ -173,6 +266,42 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
             </button>
           </div>
         </div>
+
+        {selectMode && notifications.length > 0 && (
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span>
+                เลือกทั้งหมด ({selectedIds.size}/{notifications.length})
+              </span>
+            </label>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={deleting || selectedIds.size === 0}
+                onClick={handleDeleteSelected}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-xs font-medium transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                ลบที่เลือก ({selectedIds.size})
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleClearAll}
+                className="px-2 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-40 text-xs font-medium transition"
+              >
+                ล้างทั้งหมด
+              </button>
+            </div>
+          </div>
+        )}
 
         {pushNotice && (
           <div
@@ -202,19 +331,31 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
             notifications.map((item) => {
               const expanded = expandedIds.has(item.id);
               const isCopied = copiedId === item.id;
+              const isSelected = selectedIds.has(item.id);
               return (
                 <div
                   key={item.id}
                   className={`rounded-xl border p-3.5 space-y-2 transition ${
-                    item.is_read
-                      ? 'bg-white border-slate-200'
-                      : 'bg-indigo-50/40 border-indigo-200'
+                    isSelected
+                      ? 'bg-rose-50/40 border-rose-300'
+                      : item.is_read
+                        ? 'bg-white border-slate-200'
+                        : 'bg-indigo-50/40 border-indigo-200'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2 min-w-0">
-                      {!item.is_read && (
-                        <span className="w-2 h-2 rounded-full bg-indigo-600 mt-1.5 shrink-0" />
+                      {selectMode ? (
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelect(item.id)}
+                          className="mt-1 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                        />
+                      ) : (
+                        !item.is_read && (
+                          <span className="w-2 h-2 rounded-full bg-indigo-600 mt-1.5 shrink-0" />
+                        )
                       )}
                       <div className="min-w-0">
                         <h3 className="text-sm font-semibold text-slate-900 break-words">
@@ -223,6 +364,18 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                         <p className="text-[11px] text-slate-400">{formatDateTime(item.created_at)}</p>
                       </div>
                     </div>
+
+                    {!selectMode && (
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => handleDeleteOne(item)}
+                        title="ลบการแจ้งเตือนนี้"
+                        className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-40 transition shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
 
                   {expanded ? (
