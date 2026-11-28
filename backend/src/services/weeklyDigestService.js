@@ -281,16 +281,17 @@ export async function runWeeklyDigest({
   });
 
   const summaryText = (response.text || '').trim();
-  console.log('==================== ข้อความสำหรับส่ง Telegram ====================');
+  console.log('==================== สรุปความคืบหน้าประจำสัปดาห์ ====================');
   console.log(summaryText);
   console.log('===================================================================');
 
-  const allowTelegram = sendTelegram && isChannelEnabled('telegram');
+  //const allowTelegram = sendTelegram && isChannelEnabled('telegram');
   const allowFcm = sendFcm && isChannelEnabled('fcm');
 
-  const tg = allowTelegram
-    ? await sendToTelegram(summaryText)
-    : { sent: false, error: null };
+  const tg = { sent: false, error: null, chunks: 0, skipped: true };
+  //const tg = allowTelegram
+  //  ? await sendToTelegram(summaryText)
+  //  : { sent: false, error: null };
 
   const saved = saveWeeklyDigest({
     digest_date: endDate,
@@ -323,8 +324,7 @@ export async function runWeeklyDigest({
       },
     });
     console.log(
-      `[FCM] แจ้งเตือนสรุปรายสัปดาห์: สำเร็จ ${fcmResult.sent_count}, ล้มเหลว ${fcmResult.failed_count}${
-        fcmResult.error ? ` (${fcmResult.error})` : ''
+      `[FCM] แจ้งเตือนสรุปรายสัปดาห์: สำเร็จ ${fcmResult.sent_count}, ล้มเหลว ${fcmResult.failed_count}${fcmResult.error ? ` (${fcmResult.error})` : ''
       }`
     );
   }

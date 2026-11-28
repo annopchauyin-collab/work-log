@@ -3,7 +3,7 @@ import { GoogleGenAI } from '@google/genai';
 import { env } from '../config/env.js';
 import { getDb } from '../db/index.js';
 import { recordAiUsage } from './aiUsageService.js';
-import { sendToTelegram } from './weeklyDigestService.js';
+//import { sendToTelegram } from './weeklyDigestService.js';
 import {
   createAppNotification,
   isChannelEnabled,
