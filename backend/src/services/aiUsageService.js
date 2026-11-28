@@ -4,7 +4,8 @@ import { env } from '../config/env.js';
 // Official Google AI Studio Paid Tier pricing per 1M tokens (USD)
 // Output pricing in Gemini API includes thinking tokens.
 export const MODEL_PRICING_PER_1M_USD = [
-  { prefix: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', input: 0.75, output: 3.75, cached: 0.075 },
+  { prefix: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', input: 1.5, output: 7.5, cached: 0.075 },
+  { prefix: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', input: 1.5, output: 7.5, cached: 0.15 },
   { prefix: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', input: 1.5, output: 7.5, cached: 0.15 },
   { prefix: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', input: 0.3, output: 2.5, cached: 0.03 },
   { prefix: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', input: 1.5, output: 9.0, cached: 0.15 },
