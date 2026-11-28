@@ -1,0 +1,79 @@
+# ==================================================================
+# CronJob: worklog-hub-eqm-loki-daily
+# สรุปประสิทธิภาพระบบ EQM ประจำวันจาก Grafana Loki + วิเคราะห์ด้วย Gemini AI
+# บันทึกประวัติการใช้ Token ลง SQLite (ai_usage_logs) ของ worklog-hub
+# ทำงานทุกวัน เวลา 18:30 น. (Asia/Bangkok)
+# ==================================================================
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: worklog-hub-eqm-loki-daily
+  namespace: tj-apps
+  labels:
+    app: worklog-hub
+    tier: cron
+    job: eqm-loki-daily
+spec:
+  schedule: "30 18 * * *" # ทุกวัน เวลา 18:30 น.
+  timeZone: "Asia/Bangkok"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300 # สูงสุด 5 นาที
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: worklog-hub
+            tier: cron
+            job: eqm-loki-daily
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: eqm-loki-summary-runner
+              image: worklog-hub:latest
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              command: ["node", "src/jobs/dailyEqmLokiSummary.js"]
+              env:
+                - name: NODE_ENV
+                  value: production
+                - name: TZ
+                  value: Asia/Bangkok
+                - name: DATABASE_URL
+                  value: "file:/app/data/worklog.db"
+                - name: NODE_OPTIONS
+                  value: "--dns-result-order=ipv4first"
+              envFrom:
+                - secretRef:
+                    name: worklog-hub-env
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "128Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "512Mi"
+              volumeMounts:
+                - name: data
+                  mountPath: /app/data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: worklog-hub-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

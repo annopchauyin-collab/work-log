@@ -13,7 +13,20 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # อนุญาตให้เชื่อมต่อ HTTPS (443) ออกอินเทอร์เน็ตสำหรับ Git Sync, Gemini API และ Telegram Bot API
+    # 1. Logging (Loki Gateway / Logging Service ใน Cluster สำหรับ EQM Daily Loki Summary)
+    - to:
+        - namespaceSelector: {}
+        - ipBlock:
+            cidr: 10.42.0.0/15 # ครอบคลุมทั้ง 10.42.x.x (Pod CIDR) และ 10.43.x.x (Service CIDR)
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 3100
+
+    # 2. อนุญาตให้เชื่อมต่อ HTTPS (443) ออกอินเทอร์เน็ตสำหรับ Git Sync, Gemini API และ Telegram Bot API
     # บล็อกการเข้าถึง Private LAN / Cluster IPs อื่นๆ
     - to:
         - ipBlock:
