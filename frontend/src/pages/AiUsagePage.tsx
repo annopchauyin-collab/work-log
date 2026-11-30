@@ -5,6 +5,7 @@ import {
   Clock,
   Coins,
   Cpu,
+  KeyRound,
   Loader2,
   RefreshCw,
   Trash2,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { AiUsageSummaryResponse } from '../types';
+import { GatewayKeysModal } from '../components/GatewayKeysModal';
 import {
   formatThb,
   formatUsd,
@@ -27,6 +29,7 @@ const FEATURE_META: Record<string, { label: string; cls: string }> = {
   weekly_digest: { label: 'Weekly Digest', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   eqm_loki_daily: { label: 'EQM Loki Daily', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
   grafana_webhook: { label: 'Grafana Webhook', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+  ai_gateway: { label: 'AI Gateway', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
 };
 
 function formatDateTimeTh(iso: string) {
@@ -48,6 +51,7 @@ export const AiUsagePage: React.FC = () => {
   const [data, setData] = useState<AiUsageSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [showPricing, setShowPricing] = useState(false);
+  const [keysModalOpen, setKeysModalOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -113,6 +117,14 @@ export const AiUsagePage: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => setKeysModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-sm"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Gateway Keys</span>
+          </button>
+          <button
+            type="button"
             onClick={load}
             className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             title="รีเฟรช"
@@ -169,6 +181,7 @@ export const AiUsagePage: React.FC = () => {
             <option value="weekly_digest">Weekly Digest</option>
             <option value="eqm_loki_daily">EQM Loki Daily</option>
             <option value="grafana_webhook">Grafana Webhook</option>
+            <option value="ai_gateway">AI Gateway (แอปอื่น)</option>
           </select>
 
           <label className="inline-flex items-center justify-between sm:justify-start gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-600">
@@ -487,6 +500,7 @@ export const AiUsagePage: React.FC = () => {
           </>
         )}
       </div>
+      <GatewayKeysModal open={keysModalOpen} onClose={() => setKeysModalOpen(false)} />
     </div>
   );
 };

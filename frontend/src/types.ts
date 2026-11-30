@@ -319,3 +319,17 @@ export interface AiUsageSummaryResponse {
     cached: number;
   }>;
 }
+
+export interface AiGatewayKey {
+  id: number;
+  name: string;
+  description: string | null;
+  key_prefix: string;
+  is_active: boolean;
+  monthly_budget_usd: number | null;
+  last_used_at: string | null;
+  created_at: string;
+  month_spend_usd: number;
+  month_tokens: number;
+  month_requests: number;
+}

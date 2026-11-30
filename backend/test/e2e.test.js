@@ -824,3 +824,104 @@ test('AI Usage tracking calculates cost accurately and summarizes logs', async (
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('AI Gateway Proxy authenticates key, forwards Base64 payload, logs usage, and enforces budget', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-gateway-test-'));
+  const dbPath = path.join(tmpDir, 'gateway.db');
+  const prevApiKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'real-upstream-gemini-key-for-test';
+
+  let capturedUrl = '';
+  let capturedHeaderKey = '';
+  let capturedBody = null;
+  const mockFetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedHeaderKey = init.headers['x-goog-api-key'];
+    capturedBody = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({
+        candidates: [{ content: { parts: [{ text: 'ป้ายแดง 1234' }] } }],
+        usageMetadata: { promptTokenCount: 1500, candidatesTokenCount: 50, totalTokenCount: 1550 },
+        modelVersion: 'gemini-3.6-flash',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const app = await buildApp({ dbPath, proxyFetch: mockFetch, logger: false });
+
+  try {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: process.env.AUTH_PASSWORD || 'admin1234' },
+    });
+    const { token } = loginRes.json();
+    const authHeaders = { authorization: `Bearer ${token}` };
+
+    const keyRes = await app.inject({
+      method: 'POST',
+      url: '/api/ai-gateway/keys',
+      headers: authHeaders,
+      payload: { name: 'red-plate-api', monthly_budget_usd: 10 },
+    });
+    assert.equal(keyRes.statusCode, 201);
+    const createdKey = keyRes.json();
+    assert.ok(createdKey.raw_key.startsWith('wl_gw_'));
+
+    const badRes = await app.inject({
+      method: 'POST',
+      url: '/api/ai-proxy/v1beta/models/gemini-3.6-flash:generateContent',
+      headers: { 'x-goog-api-key': 'invalid-key' },
+      payload: { contents: [] },
+    });
+    assert.equal(badRes.statusCode, 401);
+
+    const okRes = await app.inject({
+      method: 'POST',
+      url: `/api/ai-proxy/v1beta/models/gemini-3.6-flash:generateContent?key=${createdKey.raw_key}`,
+      payload: {
+        contents: [
+          {
+            parts: [
+              { text: 'อ่านป้ายทะเบียน' },
+              { inlineData: { mimeType: 'image/jpeg', data: 'aGVsbG8=' } },
+            ],
+          },
+        ],
+      },
+    });
+    assert.equal(okRes.statusCode, 200);
+    assert.equal(okRes.json().candidates[0].content.parts[0].text, 'ป้ายแดง 1234');
+    assert.ok(!capturedUrl.includes(createdKey.raw_key));
+    assert.ok(capturedUrl.endsWith('/v1beta/models/gemini-3.6-flash:generateContent'));
+    assert.equal(capturedHeaderKey, 'real-upstream-gemini-key-for-test');
+    assert.equal(capturedBody.contents[0].parts[1].inlineData.data, 'aGVsbG8=');
+
+    const usageRes = (
+      await app.inject({ method: 'GET', url: '/api/ai/usage?feature=ai_gateway', headers: authHeaders })
+    ).json();
+    assert.equal(usageRes.kpis.total_requests, 1);
+    assert.equal(usageRes.kpis.total_tokens, 1550);
+    assert.equal(usageRes.logs[0].step, 'red-plate-api');
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/ai-gateway/keys/${createdKey.id}`,
+      headers: authHeaders,
+      payload: { monthly_budget_usd: 0.0001 },
+    });
+    const overRes = await app.inject({
+      method: 'POST',
+      url: '/api/ai-proxy/v1beta/models/gemini-3.6-flash:generateContent',
+      headers: { 'x-goog-api-key': createdKey.raw_key },
+      payload: { contents: [] },
+    });
+    assert.equal(overRes.statusCode, 429);
+  } finally {
+    if (prevApiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevApiKey;
+    await app.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

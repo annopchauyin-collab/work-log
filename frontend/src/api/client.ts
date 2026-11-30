@@ -1,5 +1,6 @@
 import type {
   AiChatHistoryItem,
+  AiGatewayKey,
   AiChatResponse,
   AiSummarizeResponse,
   AiUsageSummaryResponse,
@@ -245,6 +246,34 @@ export const api = {
   },
   clearAiUsage: () =>
     request<{ cleared: boolean }>('/api/ai/usage', {
+      method: 'DELETE',
+    }),
+  listGatewayKeys: () =>
+    request<{ items: AiGatewayKey[] }>('/api/ai-gateway/keys'),
+  createGatewayKey: (payload: {
+    name: string;
+    description?: string | null;
+    monthly_budget_usd?: number | null;
+  }) =>
+    request<AiGatewayKey & { raw_key: string }>('/api/ai-gateway/keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateGatewayKey: (
+    id: number,
+    payload: {
+      name?: string;
+      description?: string | null;
+      is_active?: boolean;
+      monthly_budget_usd?: number | null;
+    }
+  ) =>
+    request<AiGatewayKey>(`/api/ai-gateway/keys/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteGatewayKey: (id: number) =>
+    request<{ deleted: boolean }>(`/api/ai-gateway/keys/${id}`, {
       method: 'DELETE',
     }),
 

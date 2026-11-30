@@ -18,6 +18,7 @@ import { aiRoutes } from './routes/ai.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { webhookRoutes } from './routes/webhooks.js';
+import { aiGatewayRoutes } from './routes/aiGateway.js';
 
 const PUBLIC_API_PATHS = new Set([
   '/api/health',
@@ -49,6 +50,7 @@ export async function buildApp(options = {}) {
     const urlPath = request.url.split('?')[0];
     if (!urlPath.startsWith('/api/')) return;
     if (PUBLIC_API_PATHS.has(urlPath)) return;
+    if (urlPath.startsWith('/api/ai-proxy/')) return;
 
     const token = extractTokenFromRequest(request);
     const session = verifySessionToken(token);
@@ -75,6 +77,7 @@ export async function buildApp(options = {}) {
   await fastify.register(analyticsRoutes);
   await fastify.register(notificationRoutes);
   await fastify.register(webhookRoutes, { aiClient: options.aiClient });
+  await fastify.register(aiGatewayRoutes, { proxyFetch: options.proxyFetch });
 
   // Serve built frontend in production (single-container deployment)
   const staticDir = options.staticDir || env.staticDir;

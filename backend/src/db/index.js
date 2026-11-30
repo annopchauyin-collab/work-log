@@ -185,6 +185,20 @@ export function initDatabase(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_feature ON ai_usage_logs(feature);
     CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_ref ON ai_usage_logs(ref_type, ref_id);
 
+    CREATE TABLE IF NOT EXISTS ai_gateway_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      description TEXT,
+      key_prefix TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      monthly_budget_usd REAL,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_gateway_keys_hash ON ai_gateway_keys(key_hash);
+
     CREATE TABLE IF NOT EXISTS daily_log_notes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       log_date TEXT NOT NULL,
