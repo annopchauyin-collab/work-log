@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Lock, Loader2 } from 'lucide-react';
 import { api } from '../api/client';
+import type { UserProfile } from '../types';
 
 interface LoginPageProps {
-  onSuccess: (username: string) => void;
+  onSuccess: (user: UserProfile) => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
@@ -18,7 +19,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
     setLoading(true);
     try {
       const res = await api.login(username.trim(), password);
-      onSuccess(res.username);
+      onSuccess(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ');
     } finally {

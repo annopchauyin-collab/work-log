@@ -28,7 +28,7 @@ const chatSchema = z.object({
 export async function aiRoutes(fastify, opts = {}) {
   fastify.get('/api/ai/usage', async (request) => {
     const q = request.query || {};
-    return getAiUsageSummary({
+    return getAiUsageSummary(request.user.userId, {
       days: q.days !== undefined ? Number(q.days) : 30,
       start_date: q.start_date || null,
       end_date: q.end_date || null,
@@ -38,8 +38,8 @@ export async function aiRoutes(fastify, opts = {}) {
     });
   });
 
-  fastify.delete('/api/ai/usage', async () => {
-    clearAiUsageLogs();
+  fastify.delete('/api/ai/usage', async (request) => {
+    await clearAiUsageLogs(request.user.userId);
     return { cleared: true };
   });
 
@@ -48,16 +48,16 @@ export async function aiRoutes(fastify, opts = {}) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid summarize payload', details: parsed.error.flatten() });
     }
-    return summarizeWorkItems(parsed.data, { aiClient: opts.aiClient });
+    return summarizeWorkItems(request.user.userId, parsed.data, { aiClient: opts.aiClient });
   });
 
   fastify.get('/api/ai/chat/history', async (request) => {
     const limit = request.query?.limit ? Number(request.query.limit) : 100;
-    return { items: listChatMessages(limit) };
+    return { items: await listChatMessages(request.user.userId, limit) };
   });
 
-  fastify.delete('/api/ai/chat/history', async () => {
-    clearChatMessages();
+  fastify.delete('/api/ai/chat/history', async (request) => {
+    await clearChatMessages(request.user.userId);
     return { cleared: true };
   });
 
@@ -66,17 +66,18 @@ export async function aiRoutes(fastify, opts = {}) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Message is required.' });
     }
-    saveChatMessage({ role: 'user', message: parsed.data.message });
+    const uid = request.user.userId;
+    await saveChatMessage(uid, { role: 'user', message: parsed.data.message });
     try {
-      const result = await handleAiChat(parsed.data.message, { aiClient: opts.aiClient });
-      saveChatMessage({
+      const result = await handleAiChat(uid, parsed.data.message, { aiClient: opts.aiClient });
+      await saveChatMessage(uid, {
         role: 'assistant',
         message: result.answer_markdown,
         data: result,
       });
       return result;
     } catch (err) {
-      saveChatMessage({
+      await saveChatMessage(uid, {
         role: 'assistant',
         message: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อ AI',
         is_error: true,

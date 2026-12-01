@@ -1,0 +1,96 @@
+# ==================================================================
+# PostgreSQL 16 for Worklog Hub v2 (Multi-User) in namespace tj-apps
+# Requires secret worklog-hub-env containing POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD
+# ==================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: worklog-postgres-data
+  namespace: tj-apps
+  labels:
+    app: worklog-postgres
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worklog-postgres
+  namespace: tj-apps
+  labels:
+    app: worklog-postgres
+    tier: database
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: worklog-postgres
+  template:
+    metadata:
+      labels:
+        app: worklog-postgres
+        tier: database
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+              name: postgres
+          env:
+            - name: TZ
+              value: Asia/Bangkok
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          envFrom:
+            - secretRef:
+                name: worklog-hub-env
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "192Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: pgdata
+          persistentVolumeClaim:
+            claimName: worklog-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: worklog-postgres
+  namespace: tj-apps
+  labels:
+    app: worklog-postgres
+spec:
+  type: ClusterIP
+  selector:
+    app: worklog-postgres
+  ports:
+    - name: postgres
+      protocol: TCP
+      port: 5432
+      targetPort: 5432

@@ -1,5 +1,5 @@
 import { env, validateEnv } from '../config/env.js';
-import { initDatabase } from '../db/index.js';
+import { closeDatabase, initDatabase } from '../db/index.js';
 import {
   addDailyLogNote,
   getBangkokDateIso,
@@ -44,14 +44,14 @@ function parseArgs(argv) {
   };
 }
 
-function main() {
+async function main() {
   validateEnv();
-  initDatabase(env.dbPath);
+  await initDatabase(env.databaseUrl);
 
   const opts = parseArgs(process.argv);
 
   if (opts.isList) {
-    const notes = listDailyLogNotes(opts.date);
+    const notes = await listDailyLogNotes(opts.date);
     console.log(`📋 รายการบันทึกประจำวันที่ ${opts.date}:`);
     if (notes.length === 0) {
       console.log(`  (ไม่พบข้อความบันทึกสำหรับวันที่ ${opts.date})`);
@@ -70,7 +70,7 @@ function main() {
     process.exit(1);
   }
 
-  const saved = addDailyLogNote({
+  const saved = await addDailyLogNote({
     log_date: opts.date,
     message: opts.message,
     created_by: opts.by,
@@ -82,4 +82,13 @@ function main() {
   console.log(`   ผู้บันทึก: ${saved.created_by || '-'}`);
 }
 
-main();
+main()
+  .then(async () => {
+    await closeDatabase();
+    process.exit(0);
+  })
+  .catch(async (err) => {
+    console.error('dailyLogNote failed:', err);
+    await closeDatabase().catch(() => {});
+    process.exit(1);
+  });

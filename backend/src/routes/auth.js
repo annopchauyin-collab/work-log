@@ -3,9 +3,9 @@ import {
   SESSION_COOKIE_NAME,
   createSessionToken,
   extractTokenFromRequest,
-  verifyCredentials,
   verifySessionToken,
 } from '../services/authService.js';
+import { authenticateUser, getUserById } from '../services/userService.js';
 import { env } from '../config/env.js';
 
 const loginSchema = z.object({
@@ -20,11 +20,12 @@ export async function authRoutes(fastify) {
       return reply.code(400).send({ error: 'Username and password are required.' });
     }
     const { username, password } = parsed.data;
-    if (!verifyCredentials(username, password)) {
-      return reply.code(401).send({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+    const user = await authenticateUser(username, password);
+    if (!user) {
+      return reply.code(401).send({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง หรือบัญชีถูกปิดใช้งาน' });
     }
 
-    const token = createSessionToken(username);
+    const token = createSessionToken(user);
     reply.setCookie(SESSION_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
@@ -33,7 +34,7 @@ export async function authRoutes(fastify) {
       maxAge: Math.max(1, env.sessionTtlHours) * 3600,
     });
 
-    return { authenticated: true, username, token };
+    return { authenticated: true, user, username: user.username, token };
   });
 
   fastify.post('/api/auth/logout', async (_request, reply) => {
@@ -47,6 +48,10 @@ export async function authRoutes(fastify) {
     if (!session) {
       return reply.code(401).send({ authenticated: false });
     }
-    return { authenticated: true, username: session.username };
+    const user = await getUserById(session.userId);
+    if (!user || !user.is_active) {
+      return reply.code(401).send({ authenticated: false });
+    }
+    return { authenticated: true, user, username: user.username };
   });
 }

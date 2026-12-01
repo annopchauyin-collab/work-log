@@ -12,6 +12,8 @@ import type {
   NotificationListResponse,
   Project,
   SyncLog,
+  UserProfile,
+  UserWebhookKey,
   WorkItem,
   WorkItemFilters,
   WorkCalendarResponse,
@@ -47,13 +49,66 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   // Auth
-  me: () => request<{ authenticated: boolean; username: string }>('/api/auth/me'),
+  me: () => request<{ authenticated: boolean; username: string; user: UserProfile }>('/api/auth/me'),
   login: (username: string, password: string) =>
-    request<{ authenticated: boolean; username: string }>('/api/auth/login', {
+    request<{ authenticated: boolean; username: string; user: UserProfile }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ authenticated: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  // Profile, BYOK Gemini Key, Per-user Webhook Keys & Admin Users
+  getProfile: () => request<{ user: UserProfile }>('/api/profile'),
+  updateProfile: (payload: {
+    display_name?: string;
+    telegram_chat_id?: string | null;
+    gemini_api_key?: string;
+    clear_gemini_api_key?: boolean;
+  }) =>
+    request<{ user: UserProfile }>('/api/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean }>('/api/profile/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  listWebhookKeys: () => request<{ items: UserWebhookKey[] }>('/api/profile/webhook-keys'),
+  createWebhookKey: (name: string) =>
+    request<UserWebhookKey & { raw_key: string }>('/api/profile/webhook-keys', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  updateWebhookKey: (id: number, payload: { name?: string; is_active?: boolean }) =>
+    request<UserWebhookKey>(`/api/profile/webhook-keys/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteWebhookKey: (id: number) =>
+    request<{ deleted: boolean }>(`/api/profile/webhook-keys/${id}`, { method: 'DELETE' }),
+
+  listAdminUsers: () => request<{ items: UserProfile[] }>('/api/admin/users'),
+  createAdminUser: (payload: {
+    username: string;
+    display_name: string;
+    password: string;
+    role: 'admin' | 'user';
+  }) =>
+    request<UserProfile>('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAdminUser: (
+    id: number,
+    payload: { display_name?: string; role?: 'admin' | 'user'; is_active?: boolean; password?: string }
+  ) =>
+    request<UserProfile>(`/api/admin/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteAdminUser: (id: number) =>
+    request<{ deleted: boolean }>(`/api/admin/users/${id}`, { method: 'DELETE' }),
 
   // Projects
   listProjects: () => request<{ items: Project[] }>('/api/projects'),

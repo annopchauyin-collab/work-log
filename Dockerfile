@@ -35,7 +35,6 @@ RUN mkdir -p /app/data/git-cache
 
 ENV NODE_ENV=production
 ENV PORT=3001
-ENV DATABASE_URL="file:/app/data/worklog.db"
 ENV GIT_CACHE_DIR="/app/data/git-cache"
 ENV STATIC_DIR="/app/frontend/dist"
 

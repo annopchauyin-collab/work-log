@@ -1,30 +1,17 @@
-import crypto from 'node:crypto';
-import { GoogleGenAI } from '@google/genai';
-import { env } from '../config/env.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { LOW_PRIORITY_MODELS, generateWithModels } from './aiService.js';
+import { authenticateUserWebhookKey, getUserGeminiApiKey } from './userService.js';
+import { GoogleGenAI } from '@google/genai';
 import {
   createAppNotification,
   isChannelEnabled,
   sendFcmPush,
 } from './notificationService.js';
 
-export function verifyWebhookKey(request) {
-  const configured = String(env.webhookApiKey || '')
-    .replace(/^["']|["']$/g, '')
-    .trim();
-
-  if (!configured) {
-    const err = new Error('WEBHOOK_API_KEY is not configured.');
-    err.statusCode = 503;
-    throw err;
-  }
-
-  // 1. Headers: x-webhook-key, x-api-key
+export function extractWebhookKeyFromRequest(request) {
   const headerWebhookKey = request.headers['x-webhook-key'];
   const headerApiKey = request.headers['x-api-key'];
 
-  // 2. Authorization header: Bearer <key>, Token <key>, Basic <base64>, or raw key
   let authKey = '';
   const authHeader = String(request.headers.authorization || '').trim();
   if (authHeader) {
@@ -37,56 +24,35 @@ export function verifyWebhookKey(request) {
         const decoded = Buffer.from(authHeader.replace(/^Basic\s+/i, '').trim(), 'base64').toString('utf8');
         const [u, ...pParts] = decoded.split(':');
         const p = pParts.join(':');
-        if (p && p.trim() === configured) return true;
-        if (u && u.trim() === configured) return true;
+        authKey = (p || u || '').trim();
       } catch {}
     } else {
       authKey = authHeader;
     }
   }
 
-  // 3. Query params: key, token, api_key, apiKey, webhook_key
   const q = request.query || {};
   const queryKey = q.key || q.token || q.api_key || q.apiKey || q.webhook_key;
 
-  const provided = String(
-    headerWebhookKey || headerApiKey || authKey || queryKey || ''
-  )
+  return String(headerWebhookKey || headerApiKey || authKey || queryKey || '')
     .replace(/^["']|["']$/g, '')
     .trim();
-
-  if (!provided) {
-    console.warn(
-      `[Webhook Auth] Missing key from ${request.ip || request.headers['x-forwarded-for'] || 'client'}. Available auth headers: ${Object.keys(request.headers).filter((h) => h.includes('auth') || h.includes('key')).join(', ') || 'none'}, Query keys: ${Object.keys(q).join(', ') || 'none'}`
-    );
-    return false;
-  }
-
-  const a = Buffer.from(provided);
-  const b = Buffer.from(configured);
-  if (a.length !== b.length) {
-    console.warn(
-      `[Webhook Auth] Invalid key length from ${request.ip || 'client'}: got ${a.length}, expected ${b.length}`
-    );
-    return false;
-  }
-  const match = crypto.timingSafeEqual(a, b);
-  if (!match) {
-    console.warn(`[Webhook Auth] Key mismatch from ${request.ip || 'client'}`);
-  }
-  return match;
 }
 
-export async function handleRelayNotification({
-  title,
-  message,
-  source = 'external',
-  type = 'external_notify',
-}) {
+export async function authenticateWebhookRequest(request) {
+  const provided = extractWebhookKeyFromRequest(request);
+  if (!provided) return null;
+  return authenticateUserWebhookKey(provided);
+}
+
+export async function handleRelayNotification(
+  userId,
+  { title, message, source = 'external', type = 'external_notify' }
+) {
   const cleanTitle = String(title || `แจ้งเตือนจาก ${source}`).trim().slice(0, 150);
   const cleanMessage = String(message || '').trim();
 
-  const notif = createAppNotification({
+  const notif = await createAppNotification(userId, {
     type,
     title: cleanTitle,
     full_content: cleanMessage,
@@ -94,7 +60,7 @@ export async function handleRelayNotification({
   });
 
   const push = isChannelEnabled('fcm')
-    ? await sendFcmPush({
+    ? await sendFcmPush(userId, {
         title: notif.title,
         body: notif.body_preview,
         data: {
@@ -119,7 +85,6 @@ function formatGrafanaPayload(payload = {}) {
     alerts[0]?.labels?.alertname ||
     'Grafana Alert';
 
-  // ดึงรายละเอียด Error Log หลักจาก Annotations (เช่น description หรือ summary)
   const mainLog =
     payload.commonAnnotations?.description ||
     alerts[0]?.annotations?.description ||
@@ -128,22 +93,18 @@ function formatGrafanaPayload(payload = {}) {
     '';
 
   const parts = [];
-
-  // 1. ถ้ามี Log / Error หลัก ให้แสดงเป็นหัวข้อแรกเพียงครั้งเดียว (ไม่ซ้ำซ้อน)
   if (mainLog) {
     parts.push(`[Log / รายละเอียด Error]\n${mainLog.trim()}`);
   } else if (payload.message) {
     parts.push(`[ข้อความ Alert]\n${payload.message.trim()}`);
   }
 
-  // 2. ดึง Labels สำคัญ (เช่น instance, job, severity, trace_id ฯลฯ)
   const labels = payload.commonLabels || alerts[0]?.labels || {};
   const labelEntries = Object.entries(labels).filter(([k]) => k !== 'alertname');
   if (labelEntries.length > 0) {
     parts.push(`[Labels]\n${labelEntries.map(([k, v]) => `• ${k}: ${v}`).join('\n')}`);
   }
 
-  // 3. กรณีมีหลาย Alert ในกลุ่มเดียวกัน (เช่น Alert #2, #3)
   if (alerts.length > 1) {
     const extraAlerts = [];
     alerts.slice(1, 4).forEach((a, idx) => {
@@ -157,7 +118,6 @@ function formatGrafanaPayload(payload = {}) {
     }
   }
 
-  // Fallback กรณีไม่มี annotations หรือ message
   if (parts.length === 0) {
     if (payload.error || payload.error_log) {
       parts.push(String(payload.error || payload.error_log));
@@ -170,17 +130,17 @@ function formatGrafanaPayload(payload = {}) {
   return { status, title: String(title).trim(), rawText };
 }
 
-export async function handleGrafanaWebhook(payload, { aiClient = null } = {}) {
+export async function handleGrafanaWebhook(userId, payload, { aiClient = null } = {}) {
   const { status, title, rawText } = formatGrafanaPayload(payload);
   const isResolved = status === 'RESOLVED';
 
   let aiAnalysis = '';
   try {
-    const client =
-      aiClient ||
-      (env.geminiApiKey && env.geminiApiKey !== 'your-gemini-api-key'
-        ? new GoogleGenAI({ apiKey: env.geminiApiKey })
-        : null);
+    let client = aiClient;
+    if (!client) {
+      const userKey = await getUserGeminiApiKey(userId);
+      if (userKey) client = new GoogleGenAI({ apiKey: userKey });
+    }
 
     if (client) {
       const prompt = [
@@ -190,10 +150,13 @@ export async function handleGrafanaWebhook(payload, { aiClient = null } = {}) {
         rawText,
       ].join('\n\n');
 
-      const { response: res } = await generateWithModels(client, LOW_PRIORITY_MODELS, {
-        contents: prompt,
-        config: {
-          systemInstruction: `
+      const { response: res } = await generateWithModels(
+        client,
+        LOW_PRIORITY_MODELS,
+        {
+          contents: prompt,
+          config: {
+            systemInstruction: `
 คุณคือวิศวกร SRE / DevOps ผู้เชี่ยวชาญ ช่วยวิเคราะห์การแจ้งเตือน Error จาก Grafana เพื่อส่งให้ผู้ดูแลระบบอ่านบนมือถืออย่างรวดเร็ว
 ให้ตอบเป็นภาษาไทยที่กระชับ ชัดเจน ตามโครงสร้างนี้เท่านั้น:
 - ระดับความเสี่ยง: [สูง / ปานกลาง / ต่ำ] (อธิบายสั้นๆ 1 ประโยค)
@@ -204,8 +167,10 @@ export async function handleGrafanaWebhook(payload, { aiClient = null } = {}) {
   • [ขั้นตอนที่ 1]
   • [ขั้นตอนที่ 2]
 `.trim(),
+          },
         },
-      }, { feature: 'grafana_webhook', step: status.toLowerCase() });
+        { userId, feature: 'grafana_webhook', step: status.toLowerCase() }
+      );
       aiAnalysis = (res.text || '').trim();
     }
   } catch (err) {
@@ -218,7 +183,7 @@ export async function handleGrafanaWebhook(payload, { aiClient = null } = {}) {
     ? `${aiAnalysis}\n\n---\nรายละเอียดต้นฉบับจาก Grafana:\n${rawText}`
     : `รายละเอียดจาก Grafana:\n${rawText}`;
 
-  const notif = createAppNotification({
+  const notif = await createAppNotification(userId, {
     type: 'grafana_alert',
     title: notifTitle,
     full_content: fullContent,
@@ -227,7 +192,7 @@ export async function handleGrafanaWebhook(payload, { aiClient = null } = {}) {
   });
 
   const push = isChannelEnabled('fcm')
-    ? await sendFcmPush({
+    ? await sendFcmPush(userId, {
         title: notif.title,
         body: notif.body_preview,
         data: {

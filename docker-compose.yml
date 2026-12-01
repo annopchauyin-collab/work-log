@@ -1,10 +1,30 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: worklog-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-worklog_hub}"
+      POSTGRES_USER: "${POSTGRES_USER:-worklog}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-worklog_dev_pass}"
+      TZ: "Asia/Bangkok"
+    volumes:
+      - worklog_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-worklog} -d ${POSTGRES_DB:-worklog_hub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   worklog-hub:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: worklog-hub
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "${PORT:-3001}:3001"
     env_file:
@@ -12,17 +32,14 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3001
-      TZ: "${TZ:-Asia/Bangkok}"
-      DATABASE_URL: "file:/app/data/worklog.db"
+      TZ: "Asia/Bangkok"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-worklog}:${POSTGRES_PASSWORD:-worklog_dev_pass}@postgres:5432/${POSTGRES_DB:-worklog_hub}"
       GIT_CACHE_DIR: "/app/data/git-cache"
       STATIC_DIR: "/app/frontend/dist"
-      NODE_OPTIONS: "--dns-result-order=ipv4first"
-      # Set COOKIE_SECURE=false if accessing over plain HTTP on internal LAN
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
     volumes:
       - worklog_data:/app/data
-      # Optional: uncomment to mount host SSH keys for SSH Git repos
-      # - ~/.ssh:/root/.ssh:ro
 
 volumes:
+  worklog_pgdata:
   worklog_data:

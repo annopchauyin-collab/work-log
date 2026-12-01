@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
-import { getDb } from '../db/index.js';
+import { query, queryOne } from '../db/index.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { findOrCreateCategory, getCategoryById } from './categoryService.js';
 
 const BASE_SELECT = `
   SELECT
     wi.id,
+    wi.user_id,
     wi.project_id,
     wi.work_date,
     wi.started_date,
@@ -41,95 +42,91 @@ function mapWorkItem(row) {
   };
 }
 
-export function listWorkItems(filters = {}) {
-  const db = getDb();
-  const where = [];
-  const params = [];
+export async function listWorkItems(userId, filters = {}) {
+  const where = ['wi.user_id = $1'];
+  const params = [Number(userId)];
+  const addParam = (val) => {
+    params.push(val);
+    return `$${params.length}`;
+  };
 
   if (filters.start_date) {
-    where.push('wi.work_date >= ?');
-    params.push(filters.start_date);
+    where.push(`wi.work_date >= ${addParam(filters.start_date)}`);
   }
   if (filters.end_date) {
-    where.push('wi.work_date <= ?');
-    params.push(filters.end_date);
+    where.push(`wi.work_date <= ${addParam(filters.end_date)}`);
   }
   if (filters.project_id !== undefined && filters.project_id !== null && filters.project_id !== '') {
-    where.push('wi.project_id = ?');
-    params.push(Number(filters.project_id));
+    where.push(`wi.project_id = ${addParam(Number(filters.project_id))}`);
   }
   if (Array.isArray(filters.project_slugs) && filters.project_slugs.length > 0) {
-    const placeholders = filters.project_slugs.map(() => '?').join(', ');
+    const placeholders = filters.project_slugs.map((s) => addParam(String(s).toLowerCase())).join(', ');
     where.push(`LOWER(p.slug) IN (${placeholders})`);
-    params.push(...filters.project_slugs.map((s) => String(s).toLowerCase()));
   }
   if (filters.source_type) {
-    where.push('wi.source_type = ?');
-    params.push(filters.source_type);
+    where.push(`wi.source_type = ${addParam(filters.source_type)}`);
   }
   if (filters.category_id !== undefined && filters.category_id !== null && filters.category_id !== '') {
-    where.push('wi.category_id = ?');
-    params.push(Number(filters.category_id));
+    where.push(`wi.category_id = ${addParam(Number(filters.category_id))}`);
   }
   if (filters.category) {
-    where.push('LOWER(c.name) = LOWER(?)');
-    params.push(String(filters.category).trim());
+    where.push(`LOWER(c.name) = LOWER(${addParam(String(filters.category).trim())})`);
   }
   if (Array.isArray(filters.categories) && filters.categories.length > 0) {
-    const placeholders = filters.categories.map(() => '?').join(', ');
+    const placeholders = filters.categories.map((c) => addParam(String(c).trim().toLowerCase())).join(', ');
     where.push(`LOWER(c.name) IN (${placeholders})`);
-    params.push(...filters.categories.map((c) => String(c).trim().toLowerCase()));
   }
   if (filters.status) {
-    where.push('wi.status = ?');
-    params.push(filters.status);
+    where.push(`wi.status = ${addParam(filters.status)}`);
   }
   if (filters.is_pinned === true || filters.is_pinned === 'true' || filters.is_pinned === '1') {
-    where.push('wi.is_pinned = 1');
+    where.push('wi.is_pinned = TRUE');
   }
   if (filters.q && String(filters.q).trim()) {
-    const like = `%${String(filters.q).trim()}%`;
-    where.push('(wi.title LIKE ? OR wi.summary LIKE ? OR wi.technical_detail LIKE ? OR c.name LIKE ?)');
-    params.push(like, like, like, like);
+    const p = addParam(`%${String(filters.q).trim()}%`);
+    where.push(`(wi.title ILIKE ${p} OR wi.summary ILIKE ${p} OR wi.technical_detail ILIKE ${p} OR c.name ILIKE ${p})`);
   }
   if (Array.isArray(filters.keywords) && filters.keywords.length > 0) {
     const kwClauses = [];
     for (const kw of filters.keywords) {
       const clean = String(kw || '').trim();
       if (!clean) continue;
-      const like = `%${clean}%`;
-      kwClauses.push('(wi.title LIKE ? OR wi.summary LIKE ? OR wi.technical_detail LIKE ? OR c.name LIKE ?)');
-      params.push(like, like, like, like);
+      const p = addParam(`%${clean}%`);
+      kwClauses.push(`(wi.title ILIKE ${p} OR wi.summary ILIKE ${p} OR wi.technical_detail ILIKE ${p} OR c.name ILIKE ${p})`);
     }
     if (kwClauses.length > 0) {
       where.push(`(${kwClauses.join(' OR ')})`);
     }
   }
 
-  const timeExpr = "COALESCE(wi.work_time, time(wi.created_at, 'localtime'))";
+  const timeExpr = "COALESCE(wi.work_time, to_char(wi.created_at AT TIME ZONE 'Asia/Bangkok', 'HH24:MI:SS'))";
   const orderBy = filters.prioritize_pinned
     ? `ORDER BY wi.is_pinned DESC, wi.work_date DESC, ${timeExpr} DESC, wi.id DESC`
     : `ORDER BY wi.work_date DESC, wi.is_pinned DESC, ${timeExpr} DESC, wi.id DESC`;
 
-  const limitClause = filters.limit ? `LIMIT ${Math.min(Math.max(1, Number(filters.limit)), 1000)}` : 'LIMIT 500';
-  const sql = `${BASE_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ${orderBy} ${limitClause}`;
+  const limitNum = filters.limit ? Math.min(Math.max(1, Number(filters.limit)), 1000) : 500;
+  const limitParam = addParam(limitNum);
+  const sql = `${BASE_SELECT} WHERE ${where.join(' AND ')} ${orderBy} LIMIT ${limitParam}`;
 
-  return db.prepare(sql).all(...params).map(mapWorkItem);
+  const { rows } = await query(sql, params);
+  return rows.map(mapWorkItem);
 }
 
-export function getWorkItemById(id) {
-  const db = getDb();
-  const row = db.prepare(`${BASE_SELECT} WHERE wi.id = ?`).get(Number(id));
+export async function getWorkItemById(userId, id) {
+  const row = await queryOne(`${BASE_SELECT} WHERE wi.id = $1 AND wi.user_id = $2`, [
+    Number(id),
+    Number(userId),
+  ]);
   return mapWorkItem(row);
 }
 
-export function resolveCategoryForWorkItem({ category_id, category_name, category }) {
+export async function resolveCategoryForWorkItem(userId, { category_id, category_name, category }) {
   if (category_id) {
-    const found = getCategoryById(category_id);
+    const found = await getCategoryById(userId, category_id);
     if (found) return { category: found, created: false };
   }
   const name = category_name || category;
-  return findOrCreateCategory(name);
+  return findOrCreateCategory(userId, name);
 }
 
 function formatCurrentLocalTime() {
@@ -156,40 +153,51 @@ function normalizeWorkTime(workTime) {
   return null;
 }
 
-export function createWorkItem({
-  project_id = null,
-  work_date,
-  started_date = null,
-  work_time = null,
-  source_type = 'manual',
-  source_ref = null,
-  category_id = null,
-  category_name = null,
-  category = null,
-  title,
-  summary = null,
-  technical_detail = null,
-  status = 'done',
-  is_pinned = false,
-}) {
-  const db = getDb();
-  const { category: resolvedCat, created: categoryCreated } = resolveCategoryForWorkItem({
-    category_id,
-    category_name,
-    category,
-  });
+export async function createWorkItem(
+  userId,
+  {
+    project_id = null,
+    work_date,
+    started_date = null,
+    work_time = null,
+    source_type = 'manual',
+    source_ref = null,
+    category_id = null,
+    category_name = null,
+    category = null,
+    title,
+    summary = null,
+    technical_detail = null,
+    status = 'done',
+    is_pinned = false,
+  }
+) {
+  const { category: resolvedCat, created: categoryCreated } = await resolveCategoryForWorkItem(
+    userId,
+    { category_id, category_name, category }
+  );
+
+  let validProjectId = null;
+  if (project_id) {
+    const proj = await queryOne('SELECT id FROM projects WHERE id = $1 AND user_id = $2', [
+      Number(project_id),
+      Number(userId),
+    ]);
+    if (proj) validProjectId = proj.id;
+  }
 
   const finalRef = source_ref || `manual:${crypto.randomUUID()}`;
   const finalWorkTime = normalizeWorkTime(work_time) || formatCurrentLocalTime();
   const finalStartedDate = normalizeStartedDate(started_date, work_date);
-  const info = db
-    .prepare(
-      `INSERT INTO work_items
-         (project_id, work_date, started_date, work_time, source_type, source_ref, category_id, title, summary, technical_detail, status, is_pinned)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      project_id ? Number(project_id) : null,
+
+  const inserted = await queryOne(
+    `INSERT INTO work_items
+       (user_id, project_id, work_date, started_date, work_time, source_type, source_ref, category_id, title, summary, technical_detail, status, is_pinned)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+     RETURNING id`,
+    [
+      Number(userId),
+      validProjectId,
       work_date,
       finalStartedDate,
       finalWorkTime,
@@ -200,23 +208,23 @@ export function createWorkItem({
       summary ? sanitizeText(summary).trim() : null,
       technical_detail ? sanitizeText(technical_detail).trim() : null,
       status,
-      is_pinned ? 1 : 0
-    );
+      Boolean(is_pinned),
+    ]
+  );
 
   return {
-    item: getWorkItemById(info.lastInsertRowid),
+    item: await getWorkItemById(userId, inserted.id),
     category_created: categoryCreated,
   };
 }
 
-export function updateWorkItem(id, data) {
-  const db = getDb();
-  const existing = getWorkItemById(id);
+export async function updateWorkItem(userId, id, data) {
+  const existing = await getWorkItemById(userId, id);
   if (!existing) return null;
 
   let nextCategoryId = existing.category_id;
   if (data.category_id !== undefined || data.category_name !== undefined || data.category !== undefined) {
-    const { category: resolved } = resolveCategoryForWorkItem({
+    const { category: resolved } = await resolveCategoryForWorkItem(userId, {
       category_id: data.category_id,
       category_name: data.category_name,
       category: data.category,
@@ -224,45 +232,66 @@ export function updateWorkItem(id, data) {
     nextCategoryId = resolved.id;
   }
 
-  db.prepare(
-    `UPDATE work_items
-     SET project_id = ?,
-         work_date = ?,
-         started_date = ?,
-         work_time = ?,
-         category_id = ?,
-         title = ?,
-         summary = ?,
-         technical_detail = ?,
-         status = ?,
-         is_pinned = ?,
-         updated_at = datetime('now')
-     WHERE id = ?`
-  ).run(
-    data.project_id !== undefined ? (data.project_id ? Number(data.project_id) : null) : existing.project_id,
-    data.work_date !== undefined ? data.work_date : existing.work_date,
+  let nextProjectId = existing.project_id;
+  if (data.project_id !== undefined) {
+    if (data.project_id) {
+      const proj = await queryOne('SELECT id FROM projects WHERE id = $1 AND user_id = $2', [
+        Number(data.project_id),
+        Number(userId),
+      ]);
+      nextProjectId = proj ? proj.id : null;
+    } else {
+      nextProjectId = null;
+    }
+  }
+
+  const nextWorkDate = data.work_date !== undefined ? data.work_date : existing.work_date;
+  const nextStartedDate =
     data.started_date !== undefined
-      ? normalizeStartedDate(data.started_date, data.work_date !== undefined ? data.work_date : existing.work_date)
-      : existing.started_date,
-    data.work_time !== undefined ? normalizeWorkTime(data.work_time) : existing.work_time,
-    nextCategoryId,
-    data.title !== undefined ? sanitizeText(data.title).trim().slice(0, 255) : existing.title,
-    data.summary !== undefined ? (data.summary ? sanitizeText(data.summary).trim() : null) : existing.summary,
-    data.technical_detail !== undefined
-      ? data.technical_detail
-        ? sanitizeText(data.technical_detail).trim()
-        : null
-      : existing.technical_detail,
-    data.status !== undefined ? data.status : existing.status,
-    data.is_pinned !== undefined ? (data.is_pinned ? 1 : 0) : existing.is_pinned ? 1 : 0,
-    Number(id)
+      ? normalizeStartedDate(data.started_date, nextWorkDate)
+      : existing.started_date;
+
+  await query(
+    `UPDATE work_items
+     SET project_id = $1,
+         work_date = $2,
+         started_date = $3,
+         work_time = $4,
+         category_id = $5,
+         title = $6,
+         summary = $7,
+         technical_detail = $8,
+         status = $9,
+         is_pinned = $10,
+         updated_at = NOW()
+     WHERE id = $11 AND user_id = $12`,
+    [
+      nextProjectId,
+      nextWorkDate,
+      nextStartedDate,
+      data.work_time !== undefined ? normalizeWorkTime(data.work_time) : existing.work_time,
+      nextCategoryId,
+      data.title !== undefined ? sanitizeText(data.title).trim().slice(0, 255) : existing.title,
+      data.summary !== undefined ? (data.summary ? sanitizeText(data.summary).trim() : null) : existing.summary,
+      data.technical_detail !== undefined
+        ? data.technical_detail
+          ? sanitizeText(data.technical_detail).trim()
+          : null
+        : existing.technical_detail,
+      data.status !== undefined ? data.status : existing.status,
+      data.is_pinned !== undefined ? Boolean(data.is_pinned) : existing.is_pinned,
+      Number(id),
+      Number(userId),
+    ]
   );
 
-  return getWorkItemById(id);
+  return getWorkItemById(userId, id);
 }
 
-export function deleteWorkItem(id) {
-  const db = getDb();
-  const res = db.prepare('DELETE FROM work_items WHERE id = ?').run(Number(id));
-  return res.changes > 0;
+export async function deleteWorkItem(userId, id) {
+  const res = await query('DELETE FROM work_items WHERE id = $1 AND user_id = $2', [
+    Number(id),
+    Number(userId),
+  ]);
+  return res.rowCount > 0;
 }

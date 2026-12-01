@@ -13,21 +13,33 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # 1. Logging (Loki Gateway / Logging Service ใน Cluster สำหรับ EQM Daily Loki Summary)
+    # 1. Allow DNS resolution via CoreDNS in kube-system
     - to:
-        - namespaceSelector: {}
-        - ipBlock:
-            cidr: 10.42.0.0/15 # ครอบคลุมทั้ง 10.42.x.x (Pod CIDR) และ 10.43.x.x (Service CIDR)
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 2. Allow PostgreSQL connection inside tj-apps namespace
+    - to:
+        - podSelector:
+            matchLabels:
+              app: worklog-postgres
       ports:
         - protocol: TCP
-          port: 80
-        - protocol: TCP
-          port: 8080
+          port: 5432
+    # 3. Allow Loki inside monitoring namespace (for EQM daily summary CronJob)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
         - protocol: TCP
           port: 3100
-
-    # 2. อนุญาตให้เชื่อมต่อ HTTPS (443) ออกอินเทอร์เน็ตสำหรับ Git Sync, Gemini API และ Telegram Bot API
-    # บล็อกการเข้าถึง Private LAN / Cluster IPs อื่นๆ
+    # 4. Allow outbound HTTPS (443) to Internet (Git, Gemini API, FCM, Telegram)
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

@@ -17,8 +17,8 @@ const mergeSchema = z.object({
 });
 
 export async function categoryRoutes(fastify) {
-  fastify.get('/api/categories', async () => {
-    return { items: listCategories() };
+  fastify.get('/api/categories', async (request) => {
+    return { items: await listCategories(request.user.userId) };
   });
 
   fastify.post('/api/categories', async (request, reply) => {
@@ -26,7 +26,7 @@ export async function categoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Category name is required.' });
     }
-    const { category, created } = createCategory(parsed.data.name);
+    const { category, created } = await createCategory(request.user.userId, parsed.data.name);
     return reply.code(created ? 201 : 200).send({ ...category, created });
   });
 
@@ -35,7 +35,7 @@ export async function categoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Valid category name is required.' });
     }
-    const updated = renameCategory(request.params.id, parsed.data.name);
+    const updated = await renameCategory(request.user.userId, request.params.id, parsed.data.name);
     if (!updated) return reply.code(404).send({ error: 'Category not found.' });
     return updated;
   });
@@ -45,11 +45,11 @@ export async function categoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'source_id and target_id are required.' });
     }
-    return mergeCategories(parsed.data.source_id, parsed.data.target_id);
+    return mergeCategories(request.user.userId, parsed.data.source_id, parsed.data.target_id);
   });
 
   fastify.delete('/api/categories/:id', async (request, reply) => {
-    const result = deleteCategory(request.params.id);
+    const result = await deleteCategory(request.user.userId, request.params.id);
     if (!result.deleted) return reply.code(404).send({ error: 'Category not found.' });
     return result;
   });

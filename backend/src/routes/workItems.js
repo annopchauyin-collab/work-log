@@ -52,7 +52,7 @@ const updateWorkItemSchema = z.object({
 export async function workItemRoutes(fastify) {
   fastify.get('/api/work-items', async (request) => {
     const q = request.query || {};
-    const items = listWorkItems({
+    const items = await listWorkItems(request.user.userId, {
       start_date: q.start_date,
       end_date: q.end_date,
       project_id: q.project_id,
@@ -71,7 +71,7 @@ export async function workItemRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid work item payload', details: parsed.error.flatten() });
     }
-    const result = createWorkItem({ ...parsed.data, source_type: 'manual' });
+    const result = await createWorkItem(request.user.userId, { ...parsed.data, source_type: 'manual' });
     return reply.code(201).send(result);
   });
 
@@ -80,40 +80,38 @@ export async function workItemRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid work item update payload', details: parsed.error.flatten() });
     }
-    const updated = updateWorkItem(request.params.id, parsed.data);
+    const updated = await updateWorkItem(request.user.userId, request.params.id, parsed.data);
     if (!updated) return reply.code(404).send({ error: 'Work item not found.' });
     return updated;
   });
 
   fastify.delete('/api/work-items/:id', async (request, reply) => {
-    const deleted = deleteWorkItem(request.params.id);
+    const deleted = await deleteWorkItem(request.user.userId, request.params.id);
     if (!deleted) return reply.code(404).send({ error: 'Work item not found.' });
     return { deleted: true };
   });
 
   fastify.get('/api/work-items/:id/risk-review', async (request, reply) => {
-    const review = getCommitRiskReview(request.params.id);
+    const review = await getCommitRiskReview(request.user.userId, request.params.id);
     if (!review) return reply.code(404).send({ error: 'Risk review not found.' });
     return review;
   });
 
   fastify.post('/api/work-items/:id/analyze-risk', async (request) => {
     const force = Boolean(request.body?.force);
-    return analyzeCommitRisk(request.params.id, { force });
+    return analyzeCommitRisk(request.user.userId, request.params.id, { force });
   });
 
   fastify.patch('/api/work-items/:id/risk-review/checklist', async (request, reply) => {
-    const schema = z.object({
-      checked_checklist: z.array(z.number().int().min(0)),
-    });
+    const schema = z.object({ checked_checklist: z.array(z.number().int().min(0)) });
     const parsed = schema.safeParse(request.body || {});
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid checklist payload' });
     }
-    return updateCommitRiskChecklist(request.params.id, parsed.data.checked_checklist);
+    return updateCommitRiskChecklist(request.user.userId, request.params.id, parsed.data.checked_checklist);
   });
 
   fastify.post('/api/work-items/:id/risk-review/telegram', async (request) => {
-    return sendCommitRiskToTelegram(request.params.id);
+    return sendCommitRiskToTelegram(request.user.userId, request.params.id);
   });
 }

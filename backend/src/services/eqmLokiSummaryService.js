@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { GoogleGenAI } from '@google/genai';
 import { env } from '../config/env.js';
-import { getDb } from '../db/index.js';
+import { query, queryOne } from '../db/index.js';
+import { getPrimaryAdminUser, getUserByUsername, getUserGeminiClient } from './userService.js';
 import { recordAiUsage } from './aiUsageService.js';
 //import { sendToTelegram } from './weeklyDigestService.js';
 import {
@@ -532,7 +532,8 @@ export async function generateDailyLokiAiInsight(
       const output = String(response?.text || '').trim();
 
       if (!output) {
-        recordAiUsage({
+        await recordAiUsage({
+        userId: targetUserId,
           feature: 'eqm_loki_daily',
           step: 'daily_summary',
           model: modelUsed,
@@ -545,7 +546,8 @@ export async function generateDailyLokiAiInsight(
         continue;
       }
 
-      const usage = recordAiUsage({
+      const usage = await recordAiUsage({
+        userId: targetUserId,
         feature: 'eqm_loki_daily',
         step: 'daily_summary',
         model: modelUsed,
@@ -559,7 +561,8 @@ export async function generateDailyLokiAiInsight(
       );
       return { insight: output, modelUsed, usage };
     } catch (err) {
-      recordAiUsage({
+      await recordAiUsage({
+        userId: targetUserId,
         feature: 'eqm_loki_daily',
         step: 'daily_summary',
         model,
@@ -726,7 +729,8 @@ export async function getDailyLokiSummary(
       };
     }
 
-    const adminNotes = listDailyLogNotes(targetDate);
+    const targetUserId = await resolveEqmTargetUserId(userId);
+    const adminNotes = await listDailyLogNotes(targetDate, { user_id: targetUserId });
     const analysis = analyzeLokiLogs(results, targetDate);
     const displayStats = analysis.display;
     const aiContext = analysis.ai_context;
@@ -766,16 +770,18 @@ export async function getDailyLokiSummary(
 }
 
 export async function runDailyEqmLokiSummary({
+  userId = null,
   date = null,
   sendTelegram = true,
   sendFcm = true,
   aiClient = null,
   fetchImpl = fetch,
 } = {}) {
+  const targetUserId = await resolveEqmTargetUserId(userId);
   const targetDate = date || getBangkokDateIso();
   console.log(`[EQM Loki] Summarizing daily log from Loki for date ${targetDate}...`);
 
-  const result = await getDailyLokiSummary(targetDate, { aiClient, fetchImpl });
+  const result = await getDailyLokiSummary(targetDate, { userId: targetUserId, aiClient, fetchImpl });
 
   console.log('==================== สรุปประสิทธิภาพระบบ EQM ประจำวัน ====================');
   console.log(result.message);
@@ -790,7 +796,7 @@ export async function runDailyEqmLokiSummary({
   //   ? await sendToTelegram(result.message, { fetchImpl })
   //   : { sent: false, error: null, chunks: 0 };
 
-  const notif = createAppNotification({
+  const notif = await createAppNotification(targetUserId, {
     type: 'eqm_loki_daily',
     title: '📊 สรุปประสิทธิภาพระบบ EQM ประจำวัน',
     full_content: result.message,
@@ -799,7 +805,7 @@ export async function runDailyEqmLokiSummary({
 
   let fcm = { sent_count: 0, failed_count: 0, skipped: true };
   if (allowFcm) {
-    fcm = await sendFcmPush({
+    fcm = await sendFcmPush(targetUserId, {
       title: notif.title,
       body: notif.body_preview,
       data: {

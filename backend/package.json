@@ -1,14 +1,15 @@
 {
   "name": "worklog-hub-backend",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "digest:weekly": "node src/jobs/weeklyDigest.js",
-    "digest:eqm-daily": "node src/jobs/dailyEqmLokiSummary.js",
+    "eqm:loki-daily": "node src/jobs/dailyEqmLokiSummary.js",
     "eqm:note": "node src/jobs/dailyLogNote.js",
+    "migrate:sqlite": "node src/scripts/migrateFromSqlite.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
@@ -20,6 +21,7 @@
     "dotenv": "^18.0.10",
     "fastify": "^5.12.8",
     "firebase-admin": "^14.5.1",
+    "pg": "^8.13.1",
     "zod": "^4.6.7"
   }
 }

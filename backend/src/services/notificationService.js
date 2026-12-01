@@ -1,17 +1,14 @@
 import { initializeApp, getApps, getApp, cert } from 'firebase-admin/app';
 import { getMessaging as getAdminMessaging } from 'firebase-admin/messaging';
 import { env } from '../config/env.js';
-import { getDb } from '../db/index.js';
+import { query, queryOne } from '../db/index.js';
 
 let messagingInstance = null;
 
 function getMessaging() {
   if (messagingInstance) return messagingInstance;
-
   const rawJson = env.firebaseServiceAccountJson;
-  if (!rawJson) {
-    return null;
-  }
+  if (!rawJson) return null;
 
   try {
     const serviceAccount = JSON.parse(rawJson);
@@ -45,103 +42,102 @@ export function buildPreviewText(fullText, maxLen = 140) {
   return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
-export function registerFcmToken({ token, device_label = null, user_agent = null }) {
-  const db = getDb();
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO fcm_tokens (token, device_label, user_agent, created_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(token) DO UPDATE SET
-       device_label = COALESCE(excluded.device_label, fcm_tokens.device_label),
-       user_agent = COALESCE(excluded.user_agent, fcm_tokens.user_agent),
-       last_seen_at = excluded.last_seen_at`
-  ).run(token, device_label, user_agent, now, now);
+export async function registerFcmToken(userId, { token, device_label = null, user_agent = null }) {
+  const uid = Number(userId);
+  // If this device token was previously registered under another user on the same browser, remove it so pushes never leak across users
+  await query('DELETE FROM fcm_tokens WHERE token = $1 AND user_id != $2', [token, uid]);
 
-  return db.prepare('SELECT id, device_label, created_at, last_seen_at FROM fcm_tokens WHERE token = ?').get(token);
+  return queryOne(
+    `INSERT INTO fcm_tokens (user_id, token, device_label, user_agent, last_seen_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (user_id, token) DO UPDATE SET
+       device_label = COALESCE(EXCLUDED.device_label, fcm_tokens.device_label),
+       user_agent = COALESCE(EXCLUDED.user_agent, fcm_tokens.user_agent),
+       last_seen_at = NOW()
+     RETURNING id, device_label, created_at, last_seen_at`,
+    [uid, token, device_label, user_agent]
+  );
 }
 
-export function unregisterFcmToken(token) {
-  const db = getDb();
-  const res = db.prepare('DELETE FROM fcm_tokens WHERE token = ?').run(token);
-  return res.changes > 0;
+export async function unregisterFcmToken(userId, token) {
+  const res = await query('DELETE FROM fcm_tokens WHERE user_id = $1 AND token = $2', [
+    Number(userId),
+    token,
+  ]);
+  return res.rowCount > 0;
 }
 
-export function countFcmTokens() {
-  const db = getDb();
-  const row = db.prepare('SELECT COUNT(*) AS count FROM fcm_tokens').get();
+export async function countFcmTokens(userId) {
+  const row = await queryOne('SELECT COUNT(*)::int AS count FROM fcm_tokens WHERE user_id = $1', [
+    Number(userId),
+  ]);
   return row ? row.count : 0;
 }
 
-export function createAppNotification({
-  type = 'weekly_digest',
-  title,
-  full_content,
-  body_preview = null,
-  ref_type = null,
-  ref_id = null,
-}) {
-  const db = getDb();
-  const now = new Date().toISOString();
+export async function createAppNotification(
+  userId,
+  { type = 'weekly_digest', title, full_content, body_preview = null, ref_type = null, ref_id = null }
+) {
   const preview = body_preview || buildPreviewText(full_content, 160);
-
-  const info = db
-    .prepare(
-      `INSERT INTO app_notifications
-         (type, title, body_preview, full_content, ref_type, ref_id, is_read, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
-    )
-    .run(type, title, preview, full_content, ref_type, ref_id, now);
-
-  const created = db
-    .prepare('SELECT * FROM app_notifications WHERE id = ?')
-    .get(Number(info.lastInsertRowid));
+  const created = await queryOne(
+    `INSERT INTO app_notifications
+       (user_id, type, title, body_preview, full_content, ref_type, ref_id, is_read)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE)
+     RETURNING *`,
+    [Number(userId), type, title, preview, full_content, ref_type, ref_id]
+  );
   return { ...created, is_read: Boolean(created.is_read) };
 }
 
-export function listNotifications({ limit = 30 } = {}) {
-  const db = getDb();
+export async function listNotifications(userId, { limit = 30 } = {}) {
+  const uid = Number(userId);
   const safeLimit = Math.min(Math.max(1, Number(limit) || 30), 100);
-  const rows = db
-    .prepare('SELECT * FROM app_notifications ORDER BY id DESC LIMIT ?')
-    .all(safeLimit)
-    .map((r) => ({ ...r, is_read: Boolean(r.is_read) }));
+  const { rows } = await query(
+    'SELECT * FROM app_notifications WHERE user_id = $1 ORDER BY id DESC LIMIT $2',
+    [uid, safeLimit]
+  );
 
-  const unreadRow = db
-    .prepare('SELECT COUNT(*) AS count FROM app_notifications WHERE is_read = 0')
-    .get();
+  const unreadRow = await queryOne(
+    'SELECT COUNT(*)::int AS count FROM app_notifications WHERE user_id = $1 AND is_read = FALSE',
+    [uid]
+  );
 
   return {
-    items: rows,
+    items: rows.map((r) => ({ ...r, is_read: Boolean(r.is_read) })),
     unread_count: unreadRow ? unreadRow.count : 0,
-    registered_devices: countFcmTokens(),
+    registered_devices: await countFcmTokens(uid),
   };
 }
 
-export function markNotificationRead(id) {
-  const db = getDb();
-  const now = new Date().toISOString();
-  const res = db
-    .prepare('UPDATE app_notifications SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE id = ?')
-    .run(now, Number(id));
-  return res.changes > 0;
+export async function markNotificationRead(userId, id) {
+  const res = await query(
+    `UPDATE app_notifications
+     SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+     WHERE id = $1 AND user_id = $2`,
+    [Number(id), Number(userId)]
+  );
+  return res.rowCount > 0;
 }
 
-export function markAllNotificationsRead() {
-  const db = getDb();
-  const now = new Date().toISOString();
-  const res = db
-    .prepare('UPDATE app_notifications SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE is_read = 0')
-    .run(now);
-  return res.changes;
+export async function markAllNotificationsRead(userId) {
+  const res = await query(
+    `UPDATE app_notifications
+     SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+     WHERE user_id = $1 AND is_read = FALSE`,
+    [Number(userId)]
+  );
+  return res.rowCount;
 }
 
-export function deleteNotification(id) {
-  const db = getDb();
-  const res = db.prepare('DELETE FROM app_notifications WHERE id = ?').run(Number(id));
-  return res.changes > 0;
+export async function deleteNotification(userId, id) {
+  const res = await query('DELETE FROM app_notifications WHERE id = $1 AND user_id = $2', [
+    Number(id),
+    Number(userId),
+  ]);
+  return res.rowCount > 0;
 }
 
-export function deleteNotifications(ids = []) {
+export async function deleteNotifications(userId, ids = []) {
   const cleanIds = Array.from(
     new Set(
       (Array.isArray(ids) ? ids : [])
@@ -151,21 +147,19 @@ export function deleteNotifications(ids = []) {
   );
   if (cleanIds.length === 0) return 0;
 
-  const db = getDb();
-  const placeholders = cleanIds.map(() => '?').join(', ');
-  const res = db
-    .prepare(`DELETE FROM app_notifications WHERE id IN (${placeholders})`)
-    .run(...cleanIds);
-  return res.changes;
+  const res = await query(
+    'DELETE FROM app_notifications WHERE user_id = $1 AND id = ANY($2::int[])',
+    [Number(userId), cleanIds]
+  );
+  return res.rowCount;
 }
 
-export function clearAllNotifications() {
-  const db = getDb();
-  const res = db.prepare('DELETE FROM app_notifications').run();
-  return res.changes;
+export async function clearAllNotifications(userId) {
+  const res = await query('DELETE FROM app_notifications WHERE user_id = $1', [Number(userId)]);
+  return res.rowCount;
 }
 
-export async function sendFcmPush({ title, body, data = {} }) {
+export async function sendFcmPush(userId, { title, body, data = {} }) {
   const messaging = getMessaging();
   if (!messaging) {
     return {
@@ -176,8 +170,8 @@ export async function sendFcmPush({ title, body, data = {} }) {
     };
   }
 
-  const db = getDb();
-  const rows = db.prepare('SELECT token FROM fcm_tokens').all();
+  const uid = Number(userId);
+  const { rows } = await query('SELECT token FROM fcm_tokens WHERE user_id = $1', [uid]);
   if (rows.length === 0) {
     return { sent_count: 0, failed_count: 0, skipped: true, error: 'No registered FCM devices.' };
   }
@@ -196,12 +190,8 @@ export async function sendFcmPush({ title, body, data = {} }) {
       },
       data: stringData,
       webpush: {
-        headers: {
-          Urgency: 'high',
-        },
-        fcmOptions: {
-          link: stringData.url || './',
-        },
+        headers: { Urgency: 'high' },
+        fcmOptions: { link: stringData.url || './' },
       },
     });
 
@@ -219,10 +209,10 @@ export async function sendFcmPush({ title, body, data = {} }) {
     });
 
     if (invalidTokens.length > 0) {
-      const delStmt = db.prepare('DELETE FROM fcm_tokens WHERE token = ?');
-      db.transaction((list) => {
-        for (const t of list) delStmt.run(t);
-      })(invalidTokens);
+      await query('DELETE FROM fcm_tokens WHERE user_id = $1 AND token = ANY($2::text[])', [
+        uid,
+        invalidTokens,
+      ]);
     }
 
     return {

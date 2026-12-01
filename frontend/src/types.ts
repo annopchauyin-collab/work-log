@@ -334,3 +334,26 @@ export interface AiGatewayKey {
   month_tokens: number;
   month_requests: number;
 }
+
+export interface UserProfile {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'user';
+  is_active: boolean;
+  has_gemini_key: boolean;
+  gemini_key_prefix: string | null;
+  telegram_chat_id: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface UserWebhookKey {
+  id: number;
+  user_id: number;
+  name: string;
+  key_prefix: string;
+  is_active: boolean;
+  last_used_at: string | null;
+  created_at: string;
+}

@@ -1,11 +1,8 @@
-import { getDb } from '../db/index.js';
+import { query, queryOne } from '../db/index.js';
 import { env } from '../config/env.js';
 
-// Official Google AI Studio Paid Tier pricing per 1M tokens (USD)
-// Output pricing in Gemini API includes thinking tokens.
 export const MODEL_PRICING_PER_1M_USD = [
-  { prefix: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', input: 1.5, output: 7.5, cached: 0.075 },
-  { prefix: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', input: 1.5, output: 7.5, cached: 0.15 },
+  { prefix: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', input: 0.75, output: 3.75, cached: 0.075 },
   { prefix: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', input: 1.5, output: 7.5, cached: 0.15 },
   { prefix: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', input: 0.3, output: 2.5, cached: 0.03 },
   { prefix: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', input: 1.5, output: 9.0, cached: 0.15 },
@@ -47,7 +44,6 @@ export function calculateCostUsd(modelName, usage) {
   const rate = getModelPricing(modelName);
   const nonCachedInput = Math.max(0, (usage.prompt_tokens || 0) - (usage.cached_tokens || 0));
   const cachedInput = Math.max(0, usage.cached_tokens || 0);
-  // Gemini bills output tokens + thinking tokens at the output token rate
   const billableOutput = Math.max(0, (usage.output_tokens || 0) + (usage.thoughts_tokens || 0));
   const usd =
     (nonCachedInput * rate.input +
@@ -57,7 +53,8 @@ export function calculateCostUsd(modelName, usage) {
   return Number(usd.toFixed(8));
 }
 
-export function recordAiUsage({
+export async function recordAiUsage({
+  userId,
   feature,
   step = null,
   model = 'unknown',
@@ -68,41 +65,44 @@ export function recordAiUsage({
   ref_id = null,
   error_message = null,
 }) {
-  const usage = response ? extractUsageMetadata(response) : {
-    prompt_tokens: 0,
-    output_tokens: 0,
-    thoughts_tokens: 0,
-    cached_tokens: 0,
-    total_tokens: 0,
-  };
+  const usage = response
+    ? extractUsageMetadata(response)
+    : {
+        prompt_tokens: 0,
+        output_tokens: 0,
+        thoughts_tokens: 0,
+        cached_tokens: 0,
+        total_tokens: 0,
+      };
   const estimated_cost_usd = status === 'success' ? calculateCostUsd(model, usage) : 0;
-  const created_at = new Date().toISOString();
 
-  try {
-    const db = getDb();
-    db.prepare(
-      `INSERT INTO ai_usage_logs
-         (feature, step, model, status, duration_ms, prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, estimated_cost_usd, ref_type, ref_id, error_message, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      feature,
-      step,
-      String(model || 'unknown'),
-      status,
-      Math.max(0, Math.round(Number(duration_ms) || 0)),
-      usage.prompt_tokens,
-      usage.output_tokens,
-      usage.thoughts_tokens,
-      usage.cached_tokens,
-      usage.total_tokens,
-      estimated_cost_usd,
-      ref_type,
-      ref_id !== null && ref_id !== undefined ? Number(ref_id) : null,
-      error_message ? String(error_message).slice(0, 500) : null,
-      created_at
-    );
-  } catch {
-    // Never block primary AI flow if logging fails
+  if (userId) {
+    try {
+      await query(
+        `INSERT INTO ai_usage_logs
+           (user_id, feature, step, model, status, duration_ms, prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, estimated_cost_usd, ref_type, ref_id, error_message)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [
+          Number(userId),
+          feature,
+          step,
+          String(model || 'unknown'),
+          status,
+          Math.max(0, Math.round(Number(duration_ms) || 0)),
+          usage.prompt_tokens,
+          usage.output_tokens,
+          usage.thoughts_tokens,
+          usage.cached_tokens,
+          usage.total_tokens,
+          estimated_cost_usd,
+          ref_type,
+          ref_id !== null && ref_id !== undefined ? Number(ref_id) : null,
+          error_message ? String(error_message).slice(0, 500) : null,
+        ]
+      );
+    } catch {
+      // Never block primary AI flow if logging fails
+    }
   }
 
   return {
@@ -143,168 +143,159 @@ export function aggregateUsageSummaries(list = []) {
   return agg;
 }
 
-export function getLatestUsageForRef(refType, refId) {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT model, prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, estimated_cost_usd, duration_ms
-       FROM ai_usage_logs
-       WHERE ref_type = ? AND ref_id = ? AND status = 'success'
-       ORDER BY id DESC
-       LIMIT 1`
-    )
-    .get(refType, Number(refId));
+export async function getLatestUsageForRef(userId, refType, refId) {
+  const row = await queryOne(
+    `SELECT model, prompt_tokens, output_tokens, thoughts_tokens, cached_tokens, total_tokens, estimated_cost_usd, duration_ms
+     FROM ai_usage_logs
+     WHERE user_id = $1 AND ref_type = $2 AND ref_id = $3 AND status = 'success'
+     ORDER BY id DESC
+     LIMIT 1`,
+    [Number(userId), refType, Number(refId)]
+  );
   if (!row) return null;
   return {
     ...row,
-    estimated_cost_thb: Number((row.estimated_cost_usd * env.usdToThbRate).toFixed(6)),
+    estimated_cost_thb: Number((Number(row.estimated_cost_usd) * env.usdToThbRate).toFixed(6)),
   };
 }
 
-export function getAiUsageSummary({
-  days = 30,
-  start_date = null,
-  end_date = null,
-  feature = null,
-  model = null,
-  limit = 100,
-} = {}) {
-  const db = getDb();
-  const where = [];
-  const params = [];
+export async function getAiUsageSummary(
+  userId,
+  { days = 30, start_date = null, end_date = null, feature = null, model = null, limit = 100 } = {}
+) {
+  const where = ['user_id = $1'];
+  const params = [Number(userId)];
+  const addParam = (v) => {
+    params.push(v);
+    return `$${params.length}`;
+  };
 
-  let periodDays = Number(days) || 30;
+  const periodDays = Number(days) || 30;
   if (start_date) {
-    where.push('substr(created_at, 1, 10) >= ?');
-    params.push(start_date);
+    where.push(`to_char(created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') >= ${addParam(start_date)}`);
   } else if (days && Number(days) > 0) {
     const d = new Date();
     d.setDate(d.getDate() - (Number(days) - 1));
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    where.push('substr(created_at, 1, 10) >= ?');
-    params.push(iso);
+    where.push(`to_char(created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') >= ${addParam(iso)}`);
   }
   if (end_date) {
-    where.push('substr(created_at, 1, 10) <= ?');
-    params.push(end_date);
+    where.push(`to_char(created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') <= ${addParam(end_date)}`);
   }
   if (feature) {
-    where.push('feature = ?');
-    params.push(feature);
+    where.push(`feature = ${addParam(feature)}`);
   }
   if (model) {
-    where.push('model = ?');
-    params.push(model);
+    where.push(`model = ${addParam(model)}`);
   }
 
-  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const whereSql = `WHERE ${where.join(' AND ')}`;
 
-  const totals = db
-    .prepare(
-      `SELECT
-         COUNT(*) AS total_requests,
-         SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS success_requests,
-         SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END) AS error_requests,
-         COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-         COALESCE(SUM(output_tokens), 0) AS output_tokens,
-         COALESCE(SUM(thoughts_tokens), 0) AS thoughts_tokens,
-         COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
-         COALESCE(SUM(total_tokens), 0) AS total_tokens,
-         COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd,
-         COALESCE(AVG(CASE WHEN status = 'success' THEN duration_ms END), 0) AS avg_duration_ms,
-         COUNT(DISTINCT substr(created_at, 1, 10)) AS active_days
-       FROM ai_usage_logs
-       ${whereSql}`
-    )
-    .get(...params);
+  const totals = await queryOne(
+    `SELECT
+       COUNT(*)::int AS total_requests,
+       COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0)::int AS success_requests,
+       COALESCE(SUM(CASE WHEN status != 'success' THEN 1 ELSE 0 END), 0)::int AS error_requests,
+       COALESCE(SUM(prompt_tokens), 0)::bigint AS prompt_tokens,
+       COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
+       COALESCE(SUM(thoughts_tokens), 0)::bigint AS thoughts_tokens,
+       COALESCE(SUM(cached_tokens), 0)::bigint AS cached_tokens,
+       COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(estimated_cost_usd), 0)::double precision AS estimated_cost_usd,
+       COALESCE(AVG(CASE WHEN status = 'success' THEN duration_ms END), 0)::double precision AS avg_duration_ms,
+       COUNT(DISTINCT to_char(created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD'))::int AS active_days
+     FROM ai_usage_logs
+     ${whereSql}`,
+    params
+  );
 
-  const byFeature = db
-    .prepare(
-      `SELECT
-         feature,
-         COUNT(*) AS requests,
-         COALESCE(SUM(total_tokens), 0) AS total_tokens,
-         COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd
-       FROM ai_usage_logs
-       ${whereSql}
-       GROUP BY feature
-       ORDER BY estimated_cost_usd DESC, total_tokens DESC`
-    )
-    .all(...params);
+  const { rows: byFeature } = await query(
+    `SELECT
+       feature,
+       COUNT(*)::int AS requests,
+       COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(estimated_cost_usd), 0)::double precision AS estimated_cost_usd
+     FROM ai_usage_logs
+     ${whereSql}
+     GROUP BY feature
+     ORDER BY estimated_cost_usd DESC, total_tokens DESC`,
+    params
+  );
 
-  const byModel = db
-    .prepare(
-      `SELECT
-         model,
-         COUNT(*) AS requests,
-         COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-         COALESCE(SUM(output_tokens + thoughts_tokens), 0) AS output_tokens,
-         COALESCE(SUM(total_tokens), 0) AS total_tokens,
-         COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd
-       FROM ai_usage_logs
-       ${whereSql}
-       GROUP BY model
-       ORDER BY estimated_cost_usd DESC, total_tokens DESC`
-    )
-    .all(...params);
+  const { rows: byModel } = await query(
+    `SELECT
+       model,
+       COUNT(*)::int AS requests,
+       COALESCE(SUM(prompt_tokens), 0)::bigint AS prompt_tokens,
+       COALESCE(SUM(output_tokens + thoughts_tokens), 0)::bigint AS output_tokens,
+       COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(estimated_cost_usd), 0)::double precision AS estimated_cost_usd
+     FROM ai_usage_logs
+     ${whereSql}
+     GROUP BY model
+     ORDER BY estimated_cost_usd DESC, total_tokens DESC`,
+    params
+  );
 
-  const byDay = db
-    .prepare(
-      `SELECT
-         substr(created_at, 1, 10) AS date,
-         COUNT(*) AS requests,
-         COALESCE(SUM(total_tokens), 0) AS total_tokens,
-         COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd
-       FROM ai_usage_logs
-       ${whereSql}
-       GROUP BY substr(created_at, 1, 10)
-       ORDER BY date DESC
-       LIMIT 31`
-    )
-    .all(...params)
-    .reverse();
+  const { rows: byDayDesc } = await query(
+    `SELECT
+       to_char(created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS date,
+       COUNT(*)::int AS requests,
+       COALESCE(SUM(total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(estimated_cost_usd), 0)::double precision AS estimated_cost_usd
+     FROM ai_usage_logs
+     ${whereSql}
+     GROUP BY to_char(created_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD')
+     ORDER BY date DESC
+     LIMIT 31`,
+    params
+  );
 
   const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 300);
-  const logs = db
-    .prepare(
-      `SELECT *
-       FROM ai_usage_logs
-       ${whereSql}
-       ORDER BY id DESC
-       LIMIT ?`
-    )
-    .all(...params, safeLimit);
+  const { rows: logs } = await query(
+    `SELECT *
+     FROM ai_usage_logs
+     ${whereSql}
+     ORDER BY id DESC
+     LIMIT $${params.length + 1}`,
+    [...params, safeLimit]
+  );
 
-  // Project monthly cost based on active days (at least 1 day) or periodDays
-  const denomDays = Math.max(1, Math.min(periodDays, totals.active_days > 0 ? periodDays : 30));
+  const totalCostUsd = Number(totals?.estimated_cost_usd || 0);
+  const activeDays = Number(totals?.active_days || 0);
+  const denomDays = Math.max(1, Math.min(periodDays, activeDays > 0 ? periodDays : 30));
   const projectedMonthlyUsd =
-    totals.active_days > 0 ? Number(((totals.estimated_cost_usd / denomDays) * 30).toFixed(6)) : 0;
+    activeDays > 0 ? Number(((totalCostUsd / denomDays) * 30).toFixed(6)) : 0;
 
   return {
     usd_to_thb_rate: env.usdToThbRate,
     kpis: {
-      total_requests: totals.total_requests || 0,
-      success_requests: totals.success_requests || 0,
-      error_requests: totals.error_requests || 0,
-      prompt_tokens: totals.prompt_tokens || 0,
-      output_tokens: totals.output_tokens || 0,
-      thoughts_tokens: totals.thoughts_tokens || 0,
-      cached_tokens: totals.cached_tokens || 0,
-      total_tokens: totals.total_tokens || 0,
-      estimated_cost_usd: Number((totals.estimated_cost_usd || 0).toFixed(6)),
+      total_requests: Number(totals?.total_requests || 0),
+      success_requests: Number(totals?.success_requests || 0),
+      error_requests: Number(totals?.error_requests || 0),
+      prompt_tokens: Number(totals?.prompt_tokens || 0),
+      output_tokens: Number(totals?.output_tokens || 0),
+      thoughts_tokens: Number(totals?.thoughts_tokens || 0),
+      cached_tokens: Number(totals?.cached_tokens || 0),
+      total_tokens: Number(totals?.total_tokens || 0),
+      estimated_cost_usd: Number(totalCostUsd.toFixed(6)),
       projected_monthly_usd: projectedMonthlyUsd,
-      avg_duration_ms: Math.round(totals.avg_duration_ms || 0),
-      active_days: totals.active_days || 0,
+      avg_duration_ms: Math.round(Number(totals?.avg_duration_ms || 0)),
+      active_days: activeDays,
     },
-    by_feature: byFeature,
-    by_model: byModel,
-    by_day: byDay,
+    by_feature: byFeature.map((r) => ({ ...r, total_tokens: Number(r.total_tokens) })),
+    by_model: byModel.map((r) => ({
+      ...r,
+      prompt_tokens: Number(r.prompt_tokens),
+      output_tokens: Number(r.output_tokens),
+      total_tokens: Number(r.total_tokens),
+    })),
+    by_day: byDayDesc.reverse().map((r) => ({ ...r, total_tokens: Number(r.total_tokens) })),
     logs,
     pricing_table: MODEL_PRICING_PER_1M_USD,
   };
 }
 
-export function clearAiUsageLogs() {
-  const db = getDb();
-  db.prepare('DELETE FROM ai_usage_logs').run();
+export async function clearAiUsageLogs(userId) {
+  await query('DELETE FROM ai_usage_logs WHERE user_id = $1', [Number(userId)]);
 }

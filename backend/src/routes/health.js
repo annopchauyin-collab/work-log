@@ -1,9 +1,8 @@
-import { getDb } from '../db/index.js';
+import { query } from '../db/index.js';
 
 export async function healthRoutes(fastify) {
   fastify.get('/api/health', { logLevel: 'silent' }, async () => {
-    const db = getDb();
-    db.prepare('SELECT 1').get();
-    return { status: 'ok', timestamp: new Date().toISOString() };
+    await query('SELECT 1');
+    return { status: 'ok', database: 'postgresql', timestamp: new Date().toISOString() };
   });
 }

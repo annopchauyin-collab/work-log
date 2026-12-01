@@ -23,9 +23,8 @@ const updateKeySchema = z.object({
 });
 
 export async function aiGatewayRoutes(fastify, opts = {}) {
-  // Management routes (protected by standard session cookie in app.js)
-  fastify.get('/api/ai-gateway/keys', async () => {
-    return { items: listGatewayKeys() };
+  fastify.get('/api/ai-gateway/keys', async (request) => {
+    return { items: await listGatewayKeys(request.user.userId) };
   });
 
   fastify.post('/api/ai-gateway/keys', async (request, reply) => {
@@ -33,7 +32,7 @@ export async function aiGatewayRoutes(fastify, opts = {}) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid gateway key payload', details: parsed.error.flatten() });
     }
-    const created = createGatewayKey(parsed.data);
+    const created = await createGatewayKey(request.user.userId, parsed.data);
     return reply.code(201).send(created);
   });
 
@@ -42,25 +41,23 @@ export async function aiGatewayRoutes(fastify, opts = {}) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid gateway key update payload', details: parsed.error.flatten() });
     }
-    const updated = updateGatewayKey(request.params.id, parsed.data);
+    const updated = await updateGatewayKey(request.user.userId, request.params.id, parsed.data);
     if (!updated) return reply.code(404).send({ error: 'Gateway key not found.' });
     return updated;
   });
 
   fastify.delete('/api/ai-gateway/keys/:id', async (request, reply) => {
-    const deleted = deleteGatewayKey(request.params.id);
+    const deleted = await deleteGatewayKey(request.user.userId, request.params.id);
     if (!deleted) return reply.code(404).send({ error: 'Gateway key not found.' });
     return { deleted: true };
   });
 
-  // Drop-in Gemini API Proxy routes (authenticated via x-goog-api-key or ?key=...)
-  // Supports up to 50MB payload for Base64 images/PDFs
   fastify.post(
     '/api/ai-proxy/:version/models/:modelAction',
     { bodyLimit: 50 * 1024 * 1024 },
     async (request, reply) => {
       const rawKey = extractGatewayKeyFromRequest(request);
-      const auth = authenticateGatewayKey(rawKey);
+      const auth = await authenticateGatewayKey(rawKey);
       if (!auth) {
         return reply.code(401).send({
           error: {

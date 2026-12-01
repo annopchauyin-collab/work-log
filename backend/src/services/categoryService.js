@@ -1,8 +1,6 @@
-import { getDb } from '../db/index.js';
+import { query, queryOne, withTransaction } from '../db/index.js';
 
-// Synonyms mapped to canonical default categories to prevent duplicate category clutter
 const SYNONYM_MAP = {
-  // bugfix
   bug: 'bugfix',
   bugs: 'bugfix',
   fix: 'bugfix',
@@ -11,7 +9,6 @@ const SYNONYM_MAP = {
   'แก้บั๊ก': 'bugfix',
   'แก้ไขบั๊ก': 'bugfix',
   'แก้ข้อผิดพลาด': 'bugfix',
-  // feature
   feat: 'feature',
   enhancement: 'feature',
   development: 'feature',
@@ -19,7 +16,6 @@ const SYNONYM_MAP = {
   'พัฒนาฟีเจอร์': 'feature',
   'เพิ่มฟีเจอร์': 'feature',
   'ฟีเจอร์': 'feature',
-  // infra
   infrastructure: 'infra',
   devops: 'infra',
   deploy: 'infra',
@@ -30,13 +26,11 @@ const SYNONYM_MAP = {
   docker: 'infra',
   k8s: 'infra',
   k3s: 'infra',
-  // meeting
   meetings: 'meeting',
   sync: 'meeting',
   standup: 'meeting',
   'ประชุม': 'meeting',
   'นัดคุย': 'meeting',
-  // support
   'it support': 'support',
   helpdesk: 'support',
   troubleshoot: 'support',
@@ -44,14 +38,12 @@ const SYNONYM_MAP = {
   'ซัพพอร์ต': 'support',
   'ช่วยเหลือ': 'support',
   'แก้ปัญหาหน้างาน': 'support',
-  // planning
   plan: 'planning',
   design: 'planning',
   architecture: 'planning',
   spec: 'planning',
   'วางแผน': 'planning',
   'ออกแบบระบบ': 'planning',
-  // admin
   administration: 'admin',
   document: 'admin',
   documentation: 'admin',
@@ -67,6 +59,7 @@ function mapCategory(row) {
   return {
     ...row,
     is_default: Boolean(row.is_default),
+    usage_count: row.usage_count !== undefined ? Number(row.usage_count) : undefined,
   };
 }
 
@@ -76,96 +69,102 @@ export function normalizeCategoryName(name) {
     .replace(/\s+/g, ' ');
 }
 
-export function listCategories() {
-  const db = getDb();
-  return db
-    .prepare(
-      `SELECT c.*,
-         (SELECT COUNT(*) FROM work_items wi WHERE wi.category_id = c.id) AS usage_count
-       FROM categories c
-       ORDER BY c.is_default DESC, c.name ASC`
-    )
-    .all()
-    .map(mapCategory);
+export async function listCategories(userId) {
+  const { rows } = await query(
+    `SELECT c.*,
+       (SELECT COUNT(*)::int FROM work_items wi WHERE wi.category_id = c.id AND wi.user_id = c.user_id) AS usage_count
+     FROM categories c
+     WHERE c.user_id = $1
+     ORDER BY c.is_default DESC, c.name ASC`,
+    [Number(userId)]
+  );
+  return rows.map(mapCategory);
 }
 
-export function getCategoryById(id) {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM categories WHERE id = ?').get(Number(id));
+export async function getCategoryById(userId, id) {
+  const row = await queryOne('SELECT * FROM categories WHERE id = $1 AND user_id = $2', [
+    Number(id),
+    Number(userId),
+  ]);
   return mapCategory(row);
 }
 
-export function getCategoryByName(name) {
+export async function getCategoryByName(userId, name) {
   const normalized = normalizeCategoryName(name);
   if (!normalized) return null;
-  const db = getDb();
-  const exact = db
-    .prepare('SELECT * FROM categories WHERE name = ? COLLATE NOCASE')
-    .get(normalized);
+  const exact = await queryOne(
+    'SELECT * FROM categories WHERE user_id = $1 AND LOWER(name) = LOWER($2)',
+    [Number(userId), normalized]
+  );
   if (exact) return mapCategory(exact);
 
   const canonical = SYNONYM_MAP[normalized.toLowerCase()];
   if (canonical) {
-    const mapped = db
-      .prepare('SELECT * FROM categories WHERE name = ? COLLATE NOCASE')
-      .get(canonical);
+    const mapped = await queryOne(
+      'SELECT * FROM categories WHERE user_id = $1 AND LOWER(name) = LOWER($2)',
+      [Number(userId), canonical]
+    );
     if (mapped) return mapCategory(mapped);
   }
   return null;
 }
 
-export function createCategory(name, { isDefault = false } = {}) {
+export async function createCategory(userId, name, { isDefault = false } = {}) {
   const normalized = normalizeCategoryName(name);
   if (!normalized) {
     throw new Error('Category name is required.');
   }
-  const existing = getCategoryByName(normalized);
+  const existing = await getCategoryByName(userId, normalized);
   if (existing) {
     return { category: existing, created: false };
   }
-  const db = getDb();
-  const info = db
-    .prepare('INSERT INTO categories (name, is_default) VALUES (?, ?)')
-    .run(normalized, isDefault ? 1 : 0);
-  return { category: getCategoryById(info.lastInsertRowid), created: true };
+  const row = await queryOne(
+    `INSERT INTO categories (user_id, name, is_default)
+     VALUES ($1, $2, $3)
+     RETURNING *`,
+    [Number(userId), normalized, Boolean(isDefault)]
+  );
+  return { category: mapCategory(row), created: true };
 }
 
-export function findOrCreateCategory(name) {
+export async function findOrCreateCategory(userId, name) {
   const normalized = normalizeCategoryName(name);
   if (!normalized) {
-    const fallback = getCategoryByName('admin') || listCategories()[0];
+    const fallback = (await getCategoryByName(userId, 'admin')) || (await listCategories(userId))[0];
     return { category: fallback, created: false };
   }
-  const existing = getCategoryByName(normalized);
+  const existing = await getCategoryByName(userId, normalized);
   if (existing) {
     return { category: existing, created: false };
   }
-  return createCategory(normalized, { isDefault: false });
+  return createCategory(userId, normalized, { isDefault: false });
 }
 
-export function renameCategory(id, newName) {
-  const db = getDb();
-  const existing = getCategoryById(id);
+export async function renameCategory(userId, id, newName) {
+  const existing = await getCategoryById(userId, id);
   if (!existing) return null;
 
   const normalized = normalizeCategoryName(newName);
   if (!normalized) throw new Error('Category name cannot be empty.');
 
-  const duplicate = db
-    .prepare('SELECT id FROM categories WHERE name = ? COLLATE NOCASE AND id != ?')
-    .get(normalized, Number(id));
+  const duplicate = await queryOne(
+    'SELECT id FROM categories WHERE user_id = $1 AND LOWER(name) = LOWER($2) AND id != $3',
+    [Number(userId), normalized, Number(id)]
+  );
   if (duplicate) {
     const err = new Error(`Category "${normalized}" already exists. Use merge instead.`);
     err.statusCode = 409;
     throw err;
   }
 
-  db.prepare('UPDATE categories SET name = ? WHERE id = ?').run(normalized, Number(id));
-  return getCategoryById(id);
+  const row = await queryOne(
+    'UPDATE categories SET name = $1 WHERE id = $2 AND user_id = $3 RETURNING *',
+    [normalized, Number(id), Number(userId)]
+  );
+  return mapCategory(row);
 }
 
-export function mergeCategories(sourceId, targetId) {
-  const db = getDb();
+export async function mergeCategories(userId, sourceId, targetId) {
   const srcId = Number(sourceId);
   const dstId = Number(targetId);
   if (srcId === dstId) {
@@ -173,34 +172,39 @@ export function mergeCategories(sourceId, targetId) {
     err.statusCode = 400;
     throw err;
   }
-  const src = getCategoryById(srcId);
-  const dst = getCategoryById(dstId);
+  const src = await getCategoryById(userId, srcId);
+  const dst = await getCategoryById(userId, dstId);
   if (!src || !dst) {
     const err = new Error('Source or target category not found.');
     err.statusCode = 404;
     throw err;
   }
 
-  const tx = db.transaction(() => {
-    const updated = db
-      .prepare('UPDATE work_items SET category_id = ?, updated_at = datetime(\'now\') WHERE category_id = ?')
-      .run(dstId, srcId);
-    db.prepare('DELETE FROM categories WHERE id = ?').run(srcId);
-    return updated.changes;
+  const movedItems = await withTransaction(async (client) => {
+    const updated = await client.query(
+      'UPDATE work_items SET category_id = $1, updated_at = NOW() WHERE category_id = $2 AND user_id = $3',
+      [dstId, srcId, Number(userId)]
+    );
+    await client.query('DELETE FROM categories WHERE id = $1 AND user_id = $2', [
+      srcId,
+      Number(userId),
+    ]);
+    return updated.rowCount;
   });
 
-  const movedItems = tx();
-  return { merged: true, target: getCategoryById(dstId), moved_items: movedItems };
+  return { merged: true, target: await getCategoryById(userId, dstId), moved_items: movedItems };
 }
 
-export function deleteCategory(id) {
-  const db = getDb();
-  const existing = getCategoryById(id);
+export async function deleteCategory(userId, id) {
+  const existing = await getCategoryById(userId, id);
   if (!existing) return { deleted: false, reason: 'not_found' };
 
-  const usage = db
-    .prepare('SELECT COUNT(*) AS cnt FROM work_items WHERE category_id = ?')
-    .get(Number(id)).cnt;
+  const usage = (
+    await queryOne('SELECT COUNT(*)::int AS cnt FROM work_items WHERE category_id = $1 AND user_id = $2', [
+      Number(id),
+      Number(userId),
+    ])
+  ).cnt;
   if (usage > 0) {
     const err = new Error(
       `Cannot delete category "${existing.name}" because ${usage} work item(s) use it. Merge it into another category first.`
@@ -209,6 +213,6 @@ export function deleteCategory(id) {
     throw err;
   }
 
-  db.prepare('DELETE FROM categories WHERE id = ?').run(Number(id));
+  await query('DELETE FROM categories WHERE id = $1 AND user_id = $2', [Number(id), Number(userId)]);
   return { deleted: true };
 }

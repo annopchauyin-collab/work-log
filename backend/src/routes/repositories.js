@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   createRepository,
   deleteRepository,
-  getRepositoryById,
   listRepositories,
   listSyncLogs,
   updateRepository,
@@ -21,7 +20,6 @@ const createRepoSchema = z.object({
   branch: z.string().min(1).max(100).optional().default('main'),
   auth_type: z.enum(['none', 'token', 'ssh']).optional().default('none'),
   token: z.string().max(1000).nullable().optional(),
-  copy_token_from_repo_id: z.coerce.number().int().positive().nullable().optional(),
   author_emails: z.string().min(1).max(1000),
   is_active: z.boolean().optional().default(true),
 });
@@ -33,7 +31,6 @@ const updateRepoSchema = z.object({
   branch: z.string().min(1).max(100).optional(),
   auth_type: z.enum(['none', 'token', 'ssh']).optional(),
   token: z.string().max(1000).nullable().optional(),
-  copy_token_from_repo_id: z.coerce.number().int().positive().nullable().optional(),
   author_emails: z.string().min(1).max(1000).optional(),
   is_active: z.boolean().optional(),
 });
@@ -43,7 +40,6 @@ const testPreviewSchema = z.object({
   branch: z.string().min(1).max(100).optional().default('main'),
   auth_type: z.enum(['none', 'token', 'ssh']).optional().default('none'),
   token: z.string().max(1000).nullable().optional(),
-  copy_token_from_repo_id: z.coerce.number().int().positive().nullable().optional(),
 });
 
 const syncBodySchema = z.object({
@@ -57,15 +53,21 @@ const syncAllBodySchema = z.object({
 });
 
 export async function repositoryRoutes(fastify) {
-  fastify.get('/api/repositories', async () => {
-    return {
-      items: listRepositories(),
-      sync_logs: listSyncLogs({ limit: 30 }),
-    };
+  fastify.get('/api/repositories', async (request) => {
+    const [items, sync_logs] = await Promise.all([
+      listRepositories(request.user.userId),
+      listSyncLogs(request.user.userId, { limit: 30 }),
+    ]);
+    return { items, sync_logs };
   });
 
   fastify.get('/api/repositories/:id/logs', async (request) => {
-    return { items: listSyncLogs({ repositoryId: request.params.id, limit: 30 }) };
+    return {
+      items: await listSyncLogs(request.user.userId, {
+        repositoryId: request.params.id,
+        limit: 30,
+      }),
+    };
   });
 
   fastify.post('/api/repositories', async (request, reply) => {
@@ -73,7 +75,7 @@ export async function repositoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid repository payload', details: parsed.error.flatten() });
     }
-    const repo = createRepository(parsed.data);
+    const repo = await createRepository(request.user.userId, parsed.data);
     return reply.code(201).send(repo);
   });
 
@@ -82,46 +84,36 @@ export async function repositoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid repository update payload', details: parsed.error.flatten() });
     }
-    const updated = updateRepository(request.params.id, parsed.data);
+    const updated = await updateRepository(request.user.userId, request.params.id, parsed.data);
     if (!updated) return reply.code(404).send({ error: 'Repository not found.' });
     return updated;
   });
 
   fastify.delete('/api/repositories/:id', async (request, reply) => {
-    const deleted = deleteRepository(request.params.id);
+    const deleted = await deleteRepository(request.user.userId, request.params.id);
     if (!deleted) return reply.code(404).send({ error: 'Repository not found.' });
     return { deleted: true };
   });
 
-  // Allow testing unsaved repo credentials directly from the Add Repo form
   fastify.post('/api/repositories/test-connection', async (request, reply) => {
     const parsed = testPreviewSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid connection test payload' });
     }
-    let encryptedToken = null;
-    if (parsed.data.auth_type === 'token') {
-      if (parsed.data.token) {
-        encryptedToken = encryptSecret(parsed.data.token);
-      } else if (parsed.data.copy_token_from_repo_id) {
-        const src = getRepositoryById(parsed.data.copy_token_from_repo_id, { includeSecret: true });
-        if (!src || !src.encrypted_token) {
-          return reply.code(400).send({ error: 'Source repository does not have a saved token.' });
-        }
-        encryptedToken = src.encrypted_token;
-      }
-    }
     const tempRepo = {
       repo_url: parsed.data.repo_url,
       branch: parsed.data.branch,
       auth_type: parsed.data.auth_type,
-      encrypted_token: encryptedToken,
+      encrypted_token:
+        parsed.data.auth_type === 'token' && parsed.data.token
+          ? encryptSecret(parsed.data.token)
+          : null,
     };
-    return testRepositoryConnection(tempRepo);
+    return testRepositoryConnection(request.user.userId, tempRepo);
   });
 
   fastify.post('/api/repositories/:id/test-connection', async (request) => {
-    return testRepositoryConnection(request.params.id);
+    return testRepositoryConnection(request.user.userId, request.params.id);
   });
 
   fastify.post('/api/repositories/sync-all', async (request, reply) => {
@@ -129,7 +121,7 @@ export async function repositoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid sync-all options' });
     }
-    return syncAllRepositories({
+    return syncAllRepositories(request.user.userId, {
       sinceDays: parsed.data.since_days,
       staleOnly: parsed.data.stale_only,
       maxAgeHours: parsed.data.max_age_hours,
@@ -141,6 +133,8 @@ export async function repositoryRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid sync options' });
     }
-    return syncRepository(request.params.id, { sinceDays: parsed.data.since_days });
+    return syncRepository(request.user.userId, request.params.id, {
+      sinceDays: parsed.data.since_days,
+    });
   });
 }

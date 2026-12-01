@@ -47,8 +47,6 @@ spec:
               value: "3001"
             - name: TZ
               value: Asia/Bangkok
-            - name: DATABASE_URL
-              value: "file:/app/data/worklog.db"
             - name: GIT_CACHE_DIR
               value: "/app/data/git-cache"
             - name: STATIC_DIR

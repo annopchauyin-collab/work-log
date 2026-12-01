@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
-import { GoogleGenAI, Type } from '@google/genai';
-import { env } from '../config/env.js';
-import { getDb } from '../db/index.js';
+import { Type } from '@google/genai';
+import { query, queryOne } from '../db/index.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { listProjects, getProjectBySlug } from './projectService.js';
 import { listCategories } from './categoryService.js';
 import { listWorkItems, createWorkItem } from './workItemService.js';
+import { getUserGeminiClient } from './userService.js';
 import {
   buildChatQuerySystemInstruction,
   buildSummarySystemInstruction,
@@ -13,16 +13,6 @@ import {
   formatThaiShortDate,
 } from './aiPrompts.js';
 import { aggregateUsageSummaries, recordAiUsage } from './aiUsageService.js';
-
-function getClient(injectedClient) {
-  if (injectedClient) return injectedClient;
-  if (!env.geminiApiKey || env.geminiApiKey === 'your-gemini-api-key') {
-    const err = new Error('GEMINI_API_KEY is not configured in .env.');
-    err.statusCode = 503;
-    throw err;
-  }
-  return new GoogleGenAI({ apiKey: env.geminiApiKey });
-}
 
 export const HIGH_PRIORITY_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 export const LOW_PRIORITY_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -34,7 +24,8 @@ export async function generateWithModels(client, models, params, meta = {}) {
     const started = Date.now();
     try {
       const response = await client.models.generateContent({ ...params, model });
-      const usage = recordAiUsage({
+      const usage = await recordAiUsage({
+        userId: meta.userId,
         feature: meta.feature || 'ai_general',
         step: meta.step || null,
         model: response?.modelVersion || model,
@@ -47,7 +38,8 @@ export async function generateWithModels(client, models, params, meta = {}) {
       return { response, modelUsed: response?.modelVersion || model, usage };
     } catch (err) {
       lastError = err;
-      recordAiUsage({
+      await recordAiUsage({
+        userId: meta.userId,
         feature: meta.feature || 'ai_general',
         step: meta.step || null,
         model,
@@ -83,8 +75,8 @@ function formatItemsForPrompt(items, maxItems = 150) {
   }));
 }
 
-export async function summarizeWorkItems(params, { aiClient = null } = {}) {
-  const items = listWorkItems({
+export async function summarizeWorkItems(userId, params, { aiClient = null } = {}) {
+  const items = await listWorkItems(userId, {
     start_date: params.start_date,
     end_date: params.end_date,
     project_id: params.project_id,
@@ -111,7 +103,7 @@ export async function summarizeWorkItems(params, { aiClient = null } = {}) {
     };
   }
 
-  const client = getClient(aiClient);
+  const client = await getUserGeminiClient(userId, aiClient);
   const tone = params.tone || 'executive';
   const compactItems = formatItemsForPrompt(items);
   const systemNames = extractSystemNames(items);
@@ -139,11 +131,9 @@ export async function summarizeWorkItems(params, { aiClient = null } = {}) {
     HIGH_PRIORITY_MODELS,
     {
       contents: prompt,
-      config: {
-        systemInstruction,
-      },
+      config: { systemInstruction },
     },
-    { feature: 'summarize', step: tone }
+    { userId, feature: 'summarize', step: tone }
   );
 
   return {
@@ -161,29 +151,16 @@ const CHAT_STEP1_SCHEMA = {
     intent: {
       type: Type.STRING,
       enum: ['QUERY', 'LOG_WORK'],
-      description: 'QUERY when user asks about past work or requests a summary; LOG_WORK when user describes one or more tasks to log/record.',
     },
     query_filters: {
       type: Type.OBJECT,
       nullable: true,
       properties: {
-        start_date: { type: Type.STRING, nullable: true, description: 'YYYY-MM-DD' },
-        end_date: { type: Type.STRING, nullable: true, description: 'YYYY-MM-DD' },
-        project_slugs: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          nullable: true,
-        },
-        categories: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          nullable: true,
-        },
-        keywords: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-          nullable: true,
-        },
+        start_date: { type: Type.STRING, nullable: true },
+        end_date: { type: Type.STRING, nullable: true },
+        project_slugs: { type: Type.ARRAY, items: { type: Type.STRING }, nullable: true },
+        categories: { type: Type.ARRAY, items: { type: Type.STRING }, nullable: true },
+        keywords: { type: Type.ARRAY, items: { type: Type.STRING }, nullable: true },
         output_style: {
           type: Type.STRING,
           enum: ['executive', 'technical', 'line', 'default'],
@@ -194,20 +171,16 @@ const CHAT_STEP1_SCHEMA = {
     log_items: {
       type: Type.ARRAY,
       nullable: true,
-      description: 'One or more work items extracted when intent is LOG_WORK. Split compound messages into separate items.',
       items: {
         type: Type.OBJECT,
         properties: {
-          work_date: { type: Type.STRING, description: 'YYYY-MM-DD (completion or log date)' },
-          started_date: { type: Type.STRING, nullable: true, description: 'YYYY-MM-DD if user mentions when a multi-day task started, else null' },
+          work_date: { type: Type.STRING },
+          started_date: { type: Type.STRING, nullable: true },
           project_slug: { type: Type.STRING, nullable: true },
-          category_name: {
-            type: Type.STRING,
-            description: 'MUST match an existing category name verbatim if semantically similar; only create a concise new name if genuinely distinct.',
-          },
+          category_name: { type: Type.STRING },
           is_new_category: { type: Type.BOOLEAN },
-          title: { type: Type.STRING, description: 'Concise work item title' },
-          summary: { type: Type.STRING, description: 'Detailed description from user message' },
+          title: { type: Type.STRING },
+          summary: { type: Type.STRING },
           status: { type: Type.STRING, enum: ['done', 'in_progress', 'blocker'] },
         },
         required: ['work_date', 'category_name', 'is_new_category', 'title', 'summary', 'status'],
@@ -217,12 +190,15 @@ const CHAT_STEP1_SCHEMA = {
   required: ['intent'],
 };
 
-export async function handleAiChat(message, { aiClient = null, today = getTodayIso() } = {}) {
-  const client = getClient(aiClient);
-  const projects = listProjects({ includeInactive: false });
-  const categories = listCategories();
+export async function handleAiChat(userId, message, { aiClient = null, today = getTodayIso() } = {}) {
+  const client = await getUserGeminiClient(userId, aiClient);
+  const [projects, categories] = await Promise.all([
+    listProjects(userId, { includeInactive: false }),
+    listCategories(userId),
+  ]);
 
-  const projectListText = projects.map((p) => `- slug: "${p.slug}", name: "${p.name}"`).join('\n') || '(ยังไม่มีโปรเจกต์)';
+  const projectListText =
+    projects.map((p) => `- slug: "${p.slug}", name: "${p.name}"`).join('\n') || '(ยังไม่มีโปรเจกต์)';
   const categoryListText = categories.map((c) => `- "${c.name}"`).join('\n');
 
   const step1Prompt = `คุณคือระบบ Router และ Extractor สำหรับ Worklog Hub
@@ -235,14 +211,14 @@ ${projectListText}
 ${categoryListText}
 
 กฎสำคัญมากสำหรับ intent = "LOG_WORK":
-1. หากข้อความของผู้ใช้มีหลายงาน (เช่น เช้าทำอย่างหนึ่ง บ่ายทำอีกอย่างหนึ่ง) ให้แยกออกมาเป็นหลาย object ใน log_items
-2. สำหรับ category_name: **ต้องเลือกใช้ชื่อหัวข้อที่มีอยู่แล้วด้านบนให้ตรงเป๊ะก่อนเสมอ** หากงานนั้นอยู่ในกลุ่มเดียวกันหรือความหมายเดียวกัน (เช่น แก้บั๊ก -> "bugfix", พัฒนาฟีเจอร์ -> "feature", งานเซิร์ฟเวอร์/Docker/K3s -> "infra", ประชุม -> "meeting", ช่วยเหลือผู้ใช้/แก้ปัญหาทั่วไป -> "support", วางแผน/ออกแบบ -> "planning", งานเอกสาร/ธุรการ -> "admin") ห้ามสร้างหัวข้อใหม่มั่วๆ
+1. หากข้อความของผู้ใช้มีหลายงาน ให้แยกออกมาเป็นหลาย object ใน log_items
+2. สำหรับ category_name: **ต้องเลือกใช้ชื่อหัวข้อที่มีอยู่แล้วด้านบนให้ตรงเป๊ะก่อนเสมอ** ห้ามสร้างหัวข้อใหม่มั่วๆ
 3. จะตั้งค่า is_new_category = true และสร้างชื่อหัวข้อใหม่ได้เฉพาะกรณีที่เป็นเรื่องใหม่จริงๆ ที่ไม่เข้ากับหัวข้อเดิมข้อใดเลยเท่านั้น
-4. แปลงคำบอกเวลา เช่น "วันนี้", "เมื่อวาน", "วันจันทร์ที่แล้ว" ให้เป็นวันที่ YYYY-MM-DD โดยอ้างอิงจากวันที่ปัจจุบัน (${today}) และหากผู้ใช้ระบุว่าเริ่มทำตั้งแต่วันไหน (เช่น "ทำตั้งแต่วันจันทร์ เสร็จวันนี้") ให้ใส่ started_date เป็นวันเริ่มทำด้วย
+4. แปลงคำบอกเวลา เช่น "วันนี้", "เมื่อวาน", "วันจันทร์ที่แล้ว" ให้เป็นวันที่ YYYY-MM-DD โดยอ้างอิงจากวันที่ปัจจุบัน (${today}) และหากผู้ใช้ระบุว่าเริ่มทำตั้งแต่วันไหน ให้ใส่ started_date เป็นวันเริ่มทำด้วย
 5. จับคู่ project_slug จากรายชื่อโปรเจกต์ด้านบนเท่านั้น หากไม่ระบุให้เป็น null
 
 กฎสำหรับ intent = "QUERY":
-1. แปลงช่วงเวลาที่ถาม (เช่น "3 เดือนที่ผ่านมา", "สัปดาห์นี้", "เดือนที่แล้ว") เป็น start_date และ end_date (YYYY-MM-DD) โดยอ้างอิงจาก ${today}
+1. แปลงช่วงเวลาที่ถาม เป็น start_date และ end_date (YYYY-MM-DD) โดยอ้างอิงจาก ${today}
 2. ระบุ project_slugs / categories / keywords เฉพาะที่เกี่ยวข้องกับคำถาม
 
 ข้อความจากผู้ใช้:
@@ -261,7 +237,7 @@ ${sanitizeText(message)}
         temperature: 0.1,
       },
     },
-    { feature: 'ai_chat', step: 'route_extract' }
+    { userId, feature: 'ai_chat', step: 'route_extract' }
   );
 
   let parsed;
@@ -291,10 +267,10 @@ ${sanitizeText(message)}
     const createdCategories = [];
 
     for (const entry of rawItems) {
-      const matchedProject = entry.project_slug ? getProjectBySlug(entry.project_slug) : null;
+      const matchedProject = entry.project_slug ? await getProjectBySlug(userId, entry.project_slug) : null;
       const workDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.work_date || '') ? entry.work_date : today;
       const startedDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.started_date || '') ? entry.started_date : null;
-      const { item, category_created } = createWorkItem({
+      const { item, category_created } = await createWorkItem(userId, {
         project_id: matchedProject ? matchedProject.id : null,
         work_date: workDate,
         started_date: startedDate,
@@ -329,7 +305,6 @@ ${sanitizeText(message)}
     };
   }
 
-  // QUERY path (2-Step Query)
   const appliedFilters = {
     start_date: parsed.query_filters?.start_date || null,
     end_date: parsed.query_filters?.end_date || null,
@@ -339,7 +314,7 @@ ${sanitizeText(message)}
     output_style: parsed.query_filters?.output_style || 'default',
   };
 
-  const matched = listWorkItems({
+  const matched = await listWorkItems(userId, {
     start_date: appliedFilters.start_date,
     end_date: appliedFilters.end_date,
     project_slugs: appliedFilters.project_slugs,
@@ -377,11 +352,9 @@ ${sanitizeText(message)}
     HIGH_PRIORITY_MODELS,
     {
       contents: step2Prompt,
-      config: {
-        systemInstruction,
-      },
+      config: { systemInstruction },
     },
-    { feature: 'ai_chat', step: 'synthesize' }
+    { userId, feature: 'ai_chat', step: 'synthesize' }
   );
 
   return {
@@ -393,21 +366,20 @@ ${sanitizeText(message)}
   };
 }
 
-export function listChatMessages(limit = 100) {
-  const db = getDb();
+export async function listChatMessages(userId, limit = 100) {
   const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500);
-  const rows = db
-    .prepare(
-      `SELECT id, role, message, metadata_json, is_error, created_at
-       FROM (
-         SELECT id, role, message, metadata_json, is_error, created_at
-         FROM ai_chat_messages
-         ORDER BY id DESC
-         LIMIT ?
-       )
-       ORDER BY id ASC`
-    )
-    .all(safeLimit);
+  const { rows } = await query(
+    `SELECT id, role, message, metadata_json, is_error, created_at
+     FROM (
+       SELECT id, role, message, metadata_json, is_error, created_at
+       FROM ai_chat_messages
+       WHERE user_id = $1
+       ORDER BY id DESC
+       LIMIT $2
+     ) sub
+     ORDER BY id ASC`,
+    [Number(userId), safeLimit]
+  );
 
   return rows.map((row) => {
     let data = null;
@@ -429,28 +401,25 @@ export function listChatMessages(limit = 100) {
   });
 }
 
-export function saveChatMessage({ role, message, data = null, is_error = false }) {
-  const db = getDb();
-  const createdAt = new Date().toISOString();
+export async function saveChatMessage(userId, { role, message, data = null, is_error = false }) {
   const metadataJson = data ? JSON.stringify(data) : null;
-  const info = db
-    .prepare(
-      `INSERT INTO ai_chat_messages (role, message, metadata_json, is_error, created_at)
-       VALUES (?, ?, ?, ?, ?)`
-    )
-    .run(role, String(message || ''), metadataJson, is_error ? 1 : 0, createdAt);
+  const row = await queryOne(
+    `INSERT INTO ai_chat_messages (user_id, role, message, metadata_json, is_error)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, created_at`,
+    [Number(userId), role, String(message || ''), metadataJson, Boolean(is_error)]
+  );
 
   return {
-    id: Number(info.lastInsertRowid),
+    id: Number(row.id),
     role,
     text: String(message || ''),
     data,
     error: Boolean(is_error),
-    created_at: createdAt,
+    created_at: row.created_at,
   };
 }
 
-export function clearChatMessages() {
-  const db = getDb();
-  db.prepare('DELETE FROM ai_chat_messages').run();
+export async function clearChatMessages(userId) {
+  await query('DELETE FROM ai_chat_messages WHERE user_id = $1', [Number(userId)]);
 }

@@ -4,31 +4,25 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { GoogleGenAI, Type } from '@google/genai';
-import { getDb } from '../db/index.js';
+import { Type } from '@google/genai';
+import { query, queryOne } from '../db/index.js';
 import { env } from '../config/env.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { sanitizeErrorMessage, sanitizeText } from '../utils/sanitize.js';
 import { getRepositoryById } from './repoService.js';
 import { getWorkItemById } from './workItemService.js';
+import { getUserById, getUserGeminiClient } from './userService.js';
 import { getLatestUsageForRef, recordAiUsage } from './aiUsageService.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_CHARS = 75000;
 const MAX_PER_FILE_CHARS = 18000;
-
-// Prevent duplicate concurrent Gemini calls when a user double-clicks the same commit
 const inFlightReviews = new Map();
 
 const IGNORED_FILE_PATTERNS = [
   /(^|\/)package-lock\.json$/i,
   /(^|\/)yarn\.lock$/i,
   /(^|\/)pnpm-lock\.yaml$/i,
-  /(^|\/)composer\.lock$/i,
-  /(^|\/)vendor\//i,
-  /(^|\/)node_modules\//i,
-  /(^|\/)application\/(cache|logs)\//i,
-  /(^|\/)writable\/(cache|logs|session|debugbar)\//i,
   /(^|\/)dist\//i,
   /(^|\/)build\//i,
   /\.min\.(js|css)$/i,
@@ -38,9 +32,7 @@ const IGNORED_FILE_PATTERNS = [
 
 function getReviewFallbackModels() {
   return Array.from(
-    new Set(
-      [env.geminiReviewModel, env.geminiModel, env.geminiLiteModel].filter(Boolean)
-    )
+    new Set([env.geminiReviewModel, env.geminiModel, env.geminiLiteModel].filter(Boolean))
   );
 }
 
@@ -132,8 +124,9 @@ async function ensureCommitInCache(repo, cachePath, commitHash) {
 
   await withGitAuth(repo, async (envExtra, secrets) => {
     try {
-      if (!fs.existsSync(env.gitCacheDir)) {
-        fs.mkdirSync(env.gitCacheDir, { recursive: true });
+      const parentDir = path.dirname(cachePath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
       }
       if (!fs.existsSync(cachePath)) {
         await runGit(['clone', '--bare', repo.repo_url, cachePath], { envExtra, timeoutMs: 120000 });
@@ -156,36 +149,21 @@ async function ensureCommitInCache(repo, cachePath, commitHash) {
 
 async function extractRuntimeContext(cachePath, commitHash) {
   const hints = [];
-  const pkgPaths = ['package.json', 'backend/package.json', 'frontend/package.json'];
-
-  for (const pkgPath of pkgPaths) {
+  for (const pkgPath of ['package.json', 'backend/package.json', 'frontend/package.json']) {
     try {
       const { stdout } = await runGit(['-C', cachePath, 'show', `${commitHash}:${pkgPath}`]);
       const pkg = JSON.parse(stdout);
-      const summary = {
-        file: pkgPath,
-        engines: pkg.engines || undefined,
-        dependencies: pkg.dependencies || undefined,
-      };
-      hints.push(JSON.stringify(summary));
-    } catch {
-      // File may not exist in this repo
-    }
+      hints.push(JSON.stringify({ file: pkgPath, engines: pkg.engines, dependencies: pkg.dependencies }));
+    } catch {}
   }
-
   try {
     const { stdout } = await runGit(['-C', cachePath, 'show', `${commitHash}:Dockerfile`]);
     const fromLines = stdout
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => /^FROM\s+/i.test(l));
-    if (fromLines.length > 0) {
-      hints.push(`Dockerfile base images: ${fromLines.join(' | ')}`);
-    }
-  } catch {
-    // No Dockerfile
-  }
-
+    if (fromLines.length > 0) hints.push(`Dockerfile base images: ${fromLines.join(' | ')}`);
+  } catch {}
   return hints.join('\n');
 }
 
@@ -243,7 +221,6 @@ async function extractPrioritizedCommitDiff(cachePath, commitHash) {
     });
   }
 
-  // Sort high-risk files first so truncation never drops auth/db/routes/k8s
   rawFiles.sort((a, b) => a.priority - b.priority || a.filePath.localeCompare(b.filePath));
 
   const reviewedFiles = [];
@@ -257,7 +234,6 @@ async function extractPrioritizedCommitDiff(cachePath, commitHash) {
       skippedFiles.push({ file: f.filePath, reason: f.isBinary ? 'binary' : 'ignored_generated' });
       continue;
     }
-
     if (totalChars >= MAX_DIFF_CHARS) {
       truncated = true;
       skippedFiles.push({ file: f.filePath, reason: 'diff_budget_exceeded' });
@@ -328,15 +304,8 @@ async function extractPrioritizedCommitDiff(cachePath, commitHash) {
 const RISK_REVIEW_SCHEMA = {
   type: Type.OBJECT,
   properties: {
-    risk_level: {
-      type: Type.STRING,
-      enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'],
-      description: 'Overall deployment risk level based strictly on verifiable issues in the diff.',
-    },
-    summary: {
-      type: Type.STRING,
-      description: 'Concise Thai executive summary of what changed and the main risk assessment (2-4 sentences).',
-    },
+    risk_level: { type: Type.STRING, enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] },
+    summary: { type: Type.STRING },
     findings: {
       type: Type.ARRAY,
       items: {
@@ -350,7 +319,6 @@ const RISK_REVIEW_SCHEMA = {
           certainty: {
             type: Type.STRING,
             enum: ['confirmed_from_diff', 'needs_verification'],
-            description: 'confirmed_from_diff when directly provable in diff; needs_verification when a caution or assumption.',
           },
           file_path: { type: Type.STRING },
           title: { type: Type.STRING },
@@ -360,48 +328,39 @@ const RISK_REVIEW_SCHEMA = {
         required: ['severity', 'category', 'certainty', 'file_path', 'title', 'detail', 'suggestion'],
       },
     },
-    deploy_checklist: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: 'Actionable Thai pre-deploy or post-deploy verification steps.',
-    },
+    deploy_checklist: { type: Type.ARRAY, items: { type: Type.STRING } },
   },
   required: ['risk_level', 'summary', 'findings', 'deploy_checklist'],
 };
 
-async function generateRiskReviewWithFallback(aiClient, prompt, systemInstruction, workItemId) {
+async function generateRiskReviewWithFallback(aiClient, prompt, systemInstruction, userId, workItemId) {
   const models = getReviewFallbackModels();
   let lastErr = null;
 
   for (const model of models) {
-    let timer;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new Error(`Gemini review timed out after ${env.geminiTimeoutMs / 1000}s on ${model}`));
+    }, env.geminiTimeoutMs);
     const started = Date.now();
-    try {
-      const timeoutPromise = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          const tErr = new Error(`Gemini review timed out after ${env.geminiTimeoutMs / 1000}s on ${model}`);
-          tErr.name = 'TimeoutError';
-          reject(tErr);
-        }, env.geminiTimeoutMs);
-      });
 
-      const response = await Promise.race([
-        aiClient.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema: RISK_REVIEW_SCHEMA,
-            temperature: 0.15,
-          },
-        }),
-        timeoutPromise,
-      ]).finally(() => clearTimeout(timer));
+    try {
+      const response = await aiClient.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: RISK_REVIEW_SCHEMA,
+          temperature: 0.15,
+          abortSignal: controller.signal,
+        },
+      });
 
       const parsed = JSON.parse(response.text);
       const modelUsed = response?.modelVersion || model;
-      const usage = recordAiUsage({
+      const usage = await recordAiUsage({
+        userId,
         feature: 'commit_risk',
         step: 'analyze_diff',
         model: modelUsed,
@@ -414,16 +373,20 @@ async function generateRiskReviewWithFallback(aiClient, prompt, systemInstructio
       return { parsed, modelUsed, usage };
     } catch (err) {
       lastErr = err;
-      recordAiUsage({
+      const isTimeout = err?.name === 'AbortError' || String(err?.message || '').includes('timed out');
+      await recordAiUsage({
+        userId,
         feature: 'commit_risk',
         step: 'analyze_diff',
         model,
-        status: err?.name === 'TimeoutError' ? 'timeout' : 'error',
+        status: isTimeout ? 'timeout' : 'error',
         duration_ms: Date.now() - started,
         ref_type: 'work_item',
         ref_id: workItemId,
         error_message: err?.message || 'Commit risk review failed',
       });
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -458,22 +421,23 @@ function mapReviewRow(row) {
   };
 }
 
-export function getCommitRiskReview(workItemId) {
-  const db = getDb();
-  const row = db
-    .prepare('SELECT * FROM commit_risk_reviews WHERE work_item_id = ?')
-    .get(Number(workItemId));
+export async function getCommitRiskReview(userId, workItemId) {
+  const row = await queryOne(
+    'SELECT * FROM commit_risk_reviews WHERE work_item_id = $1 AND user_id = $2',
+    [Number(workItemId), Number(userId)]
+  );
   const mapped = mapReviewRow(row);
   if (!mapped) return null;
   return {
     ...mapped,
-    usage: getLatestUsageForRef('work_item', Number(workItemId)),
+    usage: await getLatestUsageForRef(userId, 'work_item', Number(workItemId)),
   };
 }
 
-export async function analyzeCommitRisk(workItemId, { force = false, aiClient = null } = {}) {
+export async function analyzeCommitRisk(userId, workItemId, { force = false, aiClient = null } = {}) {
+  const uid = Number(userId);
   const id = Number(workItemId);
-  const workItem = getWorkItemById(id);
+  const workItem = await getWorkItemById(uid, id);
   if (!workItem) {
     const err = new Error('Work item not found.');
     err.statusCode = 404;
@@ -486,14 +450,13 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
   }
 
   if (!force) {
-    const existing = getCommitRiskReview(id);
-    if (existing) {
-      return { ...existing, cached: true };
-    }
+    const existing = await getCommitRiskReview(uid, id);
+    if (existing) return { ...existing, cached: true };
   }
 
-  if (inFlightReviews.has(id)) {
-    return inFlightReviews.get(id);
+  const lockKey = `${uid}:${id}`;
+  if (inFlightReviews.has(lockKey)) {
+    return inFlightReviews.get(lockKey);
   }
 
   const jobPromise = (async () => {
@@ -504,9 +467,9 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
       throw err;
     }
 
-    const repo = getRepositoryById(parsedRef.repositoryId, { includeSecret: true });
+    const repo = await getRepositoryById(uid, parsedRef.repositoryId, { includeSecret: true });
     const cachePath =
-      repo?.local_cache_path || path.join(env.gitCacheDir, `repo-${parsedRef.repositoryId}.git`);
+      repo?.local_cache_path || path.join(env.gitCacheDir, `u-${uid}`, `repo-${parsedRef.repositoryId}.git`);
 
     await ensureCommitInCache(repo, cachePath, parsedRef.commitHash);
 
@@ -517,60 +480,37 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
     ]);
 
     if (!extracted.diffText) {
-      const nowIso = new Date().toISOString();
-      const db = getDb();
       const emptySummary =
         'Commit นี้ไม่มีโค้ดที่เข้าเกณฑ์ตรวจ (อาจเป็นไฟล์ lockfile, ไฟล์ build หรือไฟล์ไบนารีทั้งหมด)';
-      db.prepare(
+      await query(
         `INSERT INTO commit_risk_reviews
-           (work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, checked_checklist_json, diff_stats_json, model_used, created_at, updated_at)
-         VALUES (?, ?, ?, 'LOW', ?, '[]', '[]', '[]', ?, 'skipped-no-code-diff', ?, ?)
-         ON CONFLICT(work_item_id) DO UPDATE SET
-           risk_level = excluded.risk_level,
-           summary = excluded.summary,
-           findings_json = excluded.findings_json,
-           checklist_json = excluded.checklist_json,
+           (user_id, work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, checked_checklist_json, diff_stats_json, model_used)
+         VALUES ($1, $2, $3, $4, 'LOW', $5, '[]', '[]', '[]', $6, 'skipped-no-code-diff')
+         ON CONFLICT (work_item_id) DO UPDATE SET
+           risk_level = EXCLUDED.risk_level,
+           summary = EXCLUDED.summary,
+           findings_json = EXCLUDED.findings_json,
+           checklist_json = EXCLUDED.checklist_json,
            checked_checklist_json = '[]',
-           diff_stats_json = excluded.diff_stats_json,
-           model_used = excluded.model_used,
-           updated_at = excluded.updated_at`
-      ).run(
-        id,
-        parsedRef.repositoryId,
-        parsedRef.commitHash,
-        emptySummary,
-        JSON.stringify(extracted.diffStats),
-        nowIso,
-        nowIso
+           diff_stats_json = EXCLUDED.diff_stats_json,
+           model_used = EXCLUDED.model_used,
+           updated_at = NOW()`,
+        [uid, id, parsedRef.repositoryId, parsedRef.commitHash, emptySummary, JSON.stringify(extracted.diffStats)]
       );
-      return { ...getCommitRiskReview(id), cached: false };
+      return { ...(await getCommitRiskReview(uid, id)), cached: false };
     }
 
-    const client =
-      aiClient ||
-      (() => {
-        if (!env.geminiApiKey || env.geminiApiKey === 'your-gemini-api-key') {
-          const err = new Error('GEMINI_API_KEY is not configured in .env.');
-          err.statusCode = 503;
-          throw err;
-        }
-        return new GoogleGenAI({ apiKey: env.geminiApiKey });
-      })();
+    const client = await getUserGeminiClient(uid, aiClient);
 
-    const systemInstruction = `คุณคือ Senior Staff Engineer & Security Reviewer ที่วิเคราะห์ความเสี่ยงจาก git diff ก่อน Deploy ขึ้น Production รองรับทุกภาษาและเฟรมเวิร์ก (เช่น JS/TS, PHP, Python, Go, Java ฯลฯ)
-ตอบเป็นภาษาไทยที่กระชับ ชัดเจน และนำไปแก้ใน IDE ได้ทันที โดยปรับเกณฑ์การตรวจให้สอดคล้องกับภาษาและเฟรมเวิร์กที่ปรากฏจริงใน diff (เช่น JS/TS, PHP/MVC อย่าง CodeIgniter หรือ Laravel ฯลฯ)
+    const systemInstruction = `คุณคือ Senior Staff Engineer & Security Reviewer ที่วิเคราะห์ความเสี่ยงจาก git diff ก่อน Deploy ขึ้น Production
+ตอบเป็นภาษาไทยที่กระชับ ชัดเจน และนำไปแก้ใน IDE ได้ทันที
 
 กฎเหล็กเพื่อป้องกันคำเตือนหลอก (Anti-Hallucination Guardrails):
-1. ห้ามตีตราว่าเวอร์ชัน Runtime/ภาษา/Container ใหม่ (เช่น Node.js, PHP, Python, Docker), เวอร์ชันแพ็กเกจ/เฟรมเวิร์กใหม่, Syntax ภาษาเวอร์ชันใหม่ หรือ API/Helper/Autoload ของไลบรารีและเฟรมเวิร์กภายนอกที่อยู่นอกความรู้ของคุณเป็นบั๊ก HIGH หรือ CRITICAL เด็ดขาด ให้ยึดเวอร์ชันจริงตาม Runtime/Package Context ที่แนบไป
-2. โฟกัสเฉพาะความเสี่ยงที่พิสูจน์ได้จากโค้ดใน diff เท่านั้น:
-   - Logic & Runtime Safety: Logic พลาด, ชื่อตัวแปร/พารามิเตอร์/ฟิลด์ไม่ตรงกัน, Null/Undefined/Missing array key หรือ property crash, Type/Loose comparison พลาด, ลืม await/จัดการ async หรือ error handling ไม่ครบ
-   - Security: SQL Injection (เช่น ต่อ string ใน query หรือปิด escape/ไม่ใช้ query binding), XSS (แสดงผลใน view/template โดยไม่ escape), Command/Path/File inclusion injection, ขาด auth/permission/CSRF check, mass assignment, secret/credential หลุด, CORS/session/cookie ไม่ปลอดภัย
-   - Breaking Change: เปลี่ยน API/Route/Controller signature หรือ request/response contract, DB schema/migration ที่อาจพังกับข้อมูลเก่าหรือกระทบโค้ดเดิม
-   - Performance/Concurrency: N+1 query / query หนักที่ไม่มี index หรือ limit, transaction/lock ค้าง, memory leak หรือโหลดข้อมูลจำนวนมากเข้า memory ทั้งก้อน, ไม่มี timeout เมื่อเรียก external service
-   - Config/Deploy Impact: เพิ่ม env var/config ใหม่ที่อาจลืมตั้งค่าบน Server/Secret/Container, แก้ไฟล์ config/routes/Dockerfile/manifest/web server (เช่น .htaccess, nginx, K8s) ที่อาจกระทบ Production
-3. หากไม่แน่ใจเรื่อง API ของแพ็กเกจภายนอก, Helper/Model/Library ที่โหลดจากเฟรมเวิร์ก หรือโค้ดส่วนที่อยู่นอก diff ให้ข้ามไป หรือหากจำเป็นต้องเตือนให้ตั้ง severity = "LOW" และ certainty = "needs_verification" เท่านั้น
+1. ห้ามตีตราว่าเวอร์ชัน Runtime/Node/Docker ใหม่, เวอร์ชันแพ็กเกจใหม่, Syntax ภาษาเวอร์ชันใหม่ หรือ API ของไลบรารีภายนอกที่อยู่นอกความรู้ของคุณเป็นบั๊ก HIGH หรือ CRITICAL เด็ดขาด ให้ยึดเวอร์ชันจริงตาม Runtime/Package Context ที่แนบไป
+2. โฟกัสเฉพาะความเสี่ยงที่พิสูจน์ได้จากโค้ดใน diff เท่านั้น
+3. หากไม่แน่ใจเรื่อง API ของแพ็กเกจภายนอก ให้ข้ามไป หรือหากจำเป็นต้องเตือนให้ตั้ง severity = "LOW" และ certainty = "needs_verification" เท่านั้น
 4. พิจารณาบริบทของ Commit ก่อนหน้า 5 รายการที่แนบไปด้วย เพื่อไม่เตือนซ้ำเรื่องที่เพิ่งทำไปใน Commit ก่อนหน้า
-5. หากโค้ดเรียบร้อยดีและไม่พบความเสี่ยงสำคัญ ให้ตั้ง risk_level = "LOW" และ findings = [] ได้เลย ไม่ต้องฝืนแต่งปัญหาขึ้นมา`;
+5. หากโค้ดเรียบร้อยดีและไม่พบความเสี่ยงสำคัญ ให้ตั้ง risk_level = "LOW" และ findings = [] ได้เลย`;
 
     const prompt = [
       `โปรเจกต์: ${workItem.project_name || 'ไม่ระบุ'} | Commit: ${extracted.meta.hash.slice(0, 8)} (${extracted.meta.date})`,
@@ -586,51 +526,54 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
       .filter(Boolean)
       .join('\n\n');
 
-    const { parsed, modelUsed } = await generateRiskReviewWithFallback(client, prompt, systemInstruction, id);
-
-    const nowIso = new Date().toISOString();
-    const db = getDb();
-    db.prepare(
-      `INSERT INTO commit_risk_reviews
-         (work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, checked_checklist_json, diff_stats_json, model_used, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)
-       ON CONFLICT(work_item_id) DO UPDATE SET
-         risk_level = excluded.risk_level,
-         summary = excluded.summary,
-         findings_json = excluded.findings_json,
-         checklist_json = excluded.checklist_json,
-         checked_checklist_json = '[]',
-         diff_stats_json = excluded.diff_stats_json,
-         model_used = excluded.model_used,
-         updated_at = excluded.updated_at`
-    ).run(
-      id,
-      parsedRef.repositoryId,
-      parsedRef.commitHash,
-      parsed.risk_level || 'LOW',
-      parsed.summary || '',
-      JSON.stringify(Array.isArray(parsed.findings) ? parsed.findings : []),
-      JSON.stringify(Array.isArray(parsed.deploy_checklist) ? parsed.deploy_checklist : []),
-      JSON.stringify(extracted.diffStats),
-      modelUsed,
-      nowIso,
-      nowIso
+    const { parsed, modelUsed } = await generateRiskReviewWithFallback(
+      client,
+      prompt,
+      systemInstruction,
+      uid,
+      id
     );
 
-    return { ...getCommitRiskReview(id), cached: false };
+    await query(
+      `INSERT INTO commit_risk_reviews
+         (user_id, work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, checked_checklist_json, diff_stats_json, model_used)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '[]', $9, $10)
+       ON CONFLICT (work_item_id) DO UPDATE SET
+         risk_level = EXCLUDED.risk_level,
+         summary = EXCLUDED.summary,
+         findings_json = EXCLUDED.findings_json,
+         checklist_json = EXCLUDED.checklist_json,
+         checked_checklist_json = '[]',
+         diff_stats_json = EXCLUDED.diff_stats_json,
+         model_used = EXCLUDED.model_used,
+         updated_at = NOW()`,
+      [
+        uid,
+        id,
+        parsedRef.repositoryId,
+        parsedRef.commitHash,
+        parsed.risk_level || 'LOW',
+        parsed.summary || '',
+        JSON.stringify(Array.isArray(parsed.findings) ? parsed.findings : []),
+        JSON.stringify(Array.isArray(parsed.deploy_checklist) ? parsed.deploy_checklist : []),
+        JSON.stringify(extracted.diffStats),
+        modelUsed,
+      ]
+    );
+
+    return { ...(await getCommitRiskReview(uid, id)), cached: false };
   })();
 
-  inFlightReviews.set(id, jobPromise);
+  inFlightReviews.set(lockKey, jobPromise);
   try {
     return await jobPromise;
   } finally {
-    inFlightReviews.delete(id);
+    inFlightReviews.delete(lockKey);
   }
 }
 
-export function updateCommitRiskChecklist(workItemId, checkedIndices) {
-  const db = getDb();
-  const existing = getCommitRiskReview(workItemId);
+export async function updateCommitRiskChecklist(userId, workItemId, checkedIndices) {
+  const existing = await getCommitRiskReview(userId, workItemId);
   if (!existing) {
     const err = new Error('Risk review not found.');
     err.statusCode = 404;
@@ -646,23 +589,18 @@ export function updateCommitRiskChecklist(workItemId, checkedIndices) {
     )
   ).sort((a, b) => a - b);
 
-  db.prepare(
+  await query(
     `UPDATE commit_risk_reviews
-     SET checked_checklist_json = ?, updated_at = ?
-     WHERE work_item_id = ?`
-  ).run(JSON.stringify(clean), new Date().toISOString(), Number(workItemId));
+     SET checked_checklist_json = $1, updated_at = NOW()
+     WHERE work_item_id = $2 AND user_id = $3`,
+    [JSON.stringify(clean), Number(workItemId), Number(userId)]
+  );
 
-  return getCommitRiskReview(workItemId);
+  return getCommitRiskReview(userId, workItemId);
 }
 
 export function formatCommitRiskMarkdown(workItem, review) {
-  const riskEmoji = {
-    LOW: '🟢',
-    MEDIUM: '🟡',
-    HIGH: '🟠',
-    CRITICAL: '🔴',
-  }[review.risk_level] || '⚪';
-
+  const riskEmoji = { LOW: '🟢', MEDIUM: '🟡', HIGH: '🟠', CRITICAL: '🔴' }[review.risk_level] || '⚪';
   const lines = [
     `${riskEmoji} รายงานวิเคราะห์ความเสี่ยง Commit [${review.risk_level}]`,
     `โปรเจกต์: ${workItem.project_name || 'งานทั่วไป'} | Commit: ${review.commit_hash.slice(0, 8)}`,
@@ -670,7 +608,6 @@ export function formatCommitRiskMarkdown(workItem, review) {
     '',
     `สรุปภาพรวม: ${review.summary}`,
   ];
-
   if (review.findings.length > 0) {
     lines.push('', `จุดเสี่ยงที่พบ (${review.findings.length} รายการ):`);
     review.findings.forEach((f, idx) => {
@@ -685,32 +622,31 @@ export function formatCommitRiskMarkdown(workItem, review) {
   } else {
     lines.push('', 'ไม่พบจุดเสี่ยงสำคัญใน Commit นี้');
   }
-
   if (review.deploy_checklist.length > 0) {
     lines.push('', 'เช็กลิสต์ก่อน/หลัง Deploy:');
     review.deploy_checklist.forEach((c) => lines.push(`- ${c}`));
   }
-
   return lines.join('\n');
 }
 
-export async function sendCommitRiskToTelegram(workItemId) {
-  const workItem = getWorkItemById(workItemId);
-  const review = getCommitRiskReview(workItemId);
+export async function sendCommitRiskToTelegram(userId, workItemId) {
+  const user = await getUserById(userId);
+  const workItem = await getWorkItemById(userId, workItemId);
+  const review = await getCommitRiskReview(userId, workItemId);
   if (!workItem || !review) {
     const err = new Error('ไม่พบผลวิเคราะห์ความเสี่ยงของรายการนี้ กรุณากดวิเคราะห์ก่อน');
     err.statusCode = 404;
     throw err;
   }
 
-  if (!env.telegramBotToken || !env.telegramChatAdminId) {
-    const err = new Error('ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN หรือ TELEGRAM_CHAT_ADMIN_ID ใน .env');
+  const chatId = user?.telegram_chat_id;
+  if (!env.telegramBotToken || !chatId) {
+    const err = new Error('ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN หรือ Telegram Chat ID ส่วนตัวในหน้าโปรไฟล์');
     err.statusCode = 400;
     throw err;
   }
 
   const fullText = formatCommitRiskMarkdown(workItem, review);
-  // Split safely under Telegram's 4096-character limit
   const chunks = [];
   let current = '';
   for (const line of fullText.split('\n')) {
@@ -727,10 +663,7 @@ export async function sendCommitRiskToTelegram(workItemId) {
     const res = await fetch(`https://api.telegram.org/bot${env.telegramBotToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: env.telegramChatAdminId,
-        text,
-      }),
+      body: JSON.stringify({ chat_id: chatId, text }),
     });
     if (!res.ok) {
       const body = await res.text();

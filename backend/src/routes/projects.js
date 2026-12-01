@@ -24,7 +24,7 @@ const updateProjectSchema = z.object({
 export async function projectRoutes(fastify) {
   fastify.get('/api/projects', async (request) => {
     const includeInactive = request.query?.active_only !== 'true';
-    return { items: listProjects({ includeInactive }) };
+    return { items: await listProjects(request.user.userId, { includeInactive }) };
   });
 
   fastify.post('/api/projects', async (request, reply) => {
@@ -33,10 +33,10 @@ export async function projectRoutes(fastify) {
       return reply.code(400).send({ error: 'Invalid project payload', details: parsed.error.flatten() });
     }
     try {
-      const project = createProject(parsed.data);
+      const project = await createProject(request.user.userId, parsed.data);
       return reply.code(201).send(project);
     } catch (err) {
-      if (String(err.message).includes('UNIQUE')) {
+      if (String(err.code) === '23505') {
         return reply.code(409).send({ error: `Project slug "${parsed.data.slug}" already exists.` });
       }
       throw err;
@@ -49,11 +49,11 @@ export async function projectRoutes(fastify) {
       return reply.code(400).send({ error: 'Invalid project update payload', details: parsed.error.flatten() });
     }
     try {
-      const updated = updateProject(request.params.id, parsed.data);
+      const updated = await updateProject(request.user.userId, request.params.id, parsed.data);
       if (!updated) return reply.code(404).send({ error: 'Project not found.' });
       return updated;
     } catch (err) {
-      if (String(err.message).includes('UNIQUE')) {
+      if (String(err.code) === '23505') {
         return reply.code(409).send({ error: 'Project slug already exists.' });
       }
       throw err;
@@ -61,7 +61,7 @@ export async function projectRoutes(fastify) {
   });
 
   fastify.delete('/api/projects/:id', async (request, reply) => {
-    const result = deleteProject(request.params.id);
+    const result = await deleteProject(request.user.userId, request.params.id);
     if (!result.deleted) return reply.code(404).send({ error: 'Project not found.' });
     return result;
   });

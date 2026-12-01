@@ -1,26 +1,29 @@
 import { env, validateEnv } from '../config/env.js';
-import { initDatabase } from '../db/index.js';
+import { closeDatabase, initDatabase } from '../db/index.js';
 import { runDailyEqmLokiSummary } from '../services/eqmLokiSummaryService.js';
 
 async function main() {
   validateEnv();
-  initDatabase(env.dbPath);
+  await initDatabase(env.databaseUrl);
 
   const argDate = process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : null;
   const date = argDate || process.env.LOKI_SUMMARY_DATE || null;
-  const sendTelegram = process.env.LOKI_SEND_TELEGRAM !== 'false';
   const sendFcm = process.env.LOKI_SEND_FCM !== 'false';
 
   await runDailyEqmLokiSummary({
     date,
-    sendTelegram,
+    sendTelegram: false,
     sendFcm,
   });
 }
 
 main()
-  .then(() => process.exit(0))
-  .catch((err) => {
+  .then(async () => {
+    await closeDatabase();
+    process.exit(0);
+  })
+  .catch(async (err) => {
     console.error('EQM Loki daily summary job failed:', err);
+    await closeDatabase().catch(() => {});
     process.exit(1);
   });

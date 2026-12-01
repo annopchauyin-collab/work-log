@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { getDb } from '../db/index.js';
+import { query, queryOne, withTransaction } from '../db/index.js';
 import { env } from '../config/env.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { sanitizeErrorMessage, sanitizeText } from '../utils/sanitize.js';
@@ -34,7 +34,6 @@ async function withGitAuth(repo, fn) {
       token = decryptSecret(repo.encrypted_token);
       const tmpName = `worklog-askpass-${crypto.randomBytes(8).toString('hex')}.sh`;
       askPassPath = path.join(os.tmpdir(), tmpName);
-      // GIT_ASKPASS script reads token from env var so it is never written directly into the script or CLI args
       const script = [
         '#!/bin/sh',
         'case "$1" in',
@@ -59,11 +58,11 @@ async function withGitAuth(repo, fn) {
   }
 }
 
-export async function testRepositoryConnection(repoOrId) {
+export async function testRepositoryConnection(userId, repoOrId) {
   const repo =
     typeof repoOrId === 'object'
       ? repoOrId
-      : getRepositoryById(repoOrId, { includeSecret: true });
+      : await getRepositoryById(userId, repoOrId, { includeSecret: true });
   if (!repo) {
     const err = new Error('Repository not found.');
     err.statusCode = 404;
@@ -114,6 +113,14 @@ function classifyCommitCategory(subject) {
 }
 
 function parseIsoDateTime(rawDate) {
+  const dt = new Date(String(rawDate || '').trim());
+  if (!Number.isNaN(dt.getTime())) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return {
+      workDate: `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`,
+      workTime: `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`,
+    };
+  }
   const isoMatch = String(rawDate || '').trim().match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}:\d{2}))?/);
   return {
     workDate: isoMatch ? isoMatch[1] : String(rawDate || '').trim().slice(0, 10),
@@ -141,78 +148,9 @@ function parseGitLogOutput(raw) {
   return commits;
 }
 
-export async function backfillMissingWorkTimes() {
-  const db = getDb();
-  db.prepare(
-    `UPDATE work_items
-     SET work_time = time(created_at, 'localtime')
-     WHERE source_type = 'manual' AND work_time IS NULL`
-  ).run();
-
-  const missingGit = db
-    .prepare(
-      `SELECT source_ref FROM work_items
-       WHERE source_type = 'git' AND work_time IS NULL`
-    )
-    .all();
-  if (missingGit.length === 0) return 0;
-
-  const byRepo = new Map();
-  for (const row of missingGit) {
-    const match = String(row.source_ref || '').match(/^git:(\d+):([0-9a-fA-F]+)$/);
-    if (!match) continue;
-    const repoId = Number(match[1]);
-    const hash = match[2];
-    if (!byRepo.has(repoId)) byRepo.set(repoId, []);
-    byRepo.get(repoId).push(hash);
-  }
-
-  const updateStmt = db.prepare(
-    `UPDATE work_items SET work_time = ? WHERE source_ref = ? AND work_time IS NULL`
-  );
-
-  let updated = 0;
-  for (const [repoId, hashes] of byRepo.entries()) {
-    const repo = getRepositoryById(repoId);
-    const cachePath = repo?.local_cache_path || path.join(env.gitCacheDir, `repo-${repoId}.git`);
-    if (!fs.existsSync(cachePath)) continue;
-
-    for (let i = 0; i < hashes.length; i += 100) {
-      const batch = hashes.slice(i, i + 100);
-      try {
-        const { stdout } = await runGit([
-          '-C',
-          cachePath,
-          'show',
-          '-s',
-          '--format=%H%x1f%cI',
-          ...batch,
-        ]);
-        const updates = [];
-        for (const line of stdout.split('\n')) {
-          const [hash, rawDate] = line.split('\x1f');
-          if (!hash || !rawDate) continue;
-          const { workTime } = parseIsoDateTime(rawDate);
-          if (workTime) updates.push([workTime, `git:${repoId}:${hash.trim()}`]);
-        }
-        if (updates.length > 0) {
-          db.transaction((rows) => {
-            for (const [wt, ref] of rows) {
-              updated += updateStmt.run(wt, ref).changes;
-            }
-          })(updates);
-        }
-      } catch {
-        // Skip unreachable/corrupt cache during best-effort backfill
-      }
-    }
-  }
-  return updated;
-}
-
-export async function syncRepository(repoId, { sinceDays = null } = {}) {
-  const db = getDb();
-  const repo = getRepositoryById(repoId, { includeSecret: true });
+export async function syncRepository(userId, repoId, { sinceDays = null } = {}) {
+  const uid = Number(userId);
+  const repo = await getRepositoryById(uid, repoId, { includeSecret: true });
   if (!repo) {
     const err = new Error('Repository not found.');
     err.statusCode = 404;
@@ -220,21 +158,22 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
   }
 
   const startedAt = new Date().toISOString();
-  const logInsert = db
-    .prepare(
-      `INSERT INTO sync_logs (repository_id, status, commits_fetched, started_at)
-       VALUES (?, 'failed', 0, ?)`
-    )
-    .run(repo.id, startedAt);
-  const syncLogId = logInsert.lastInsertRowid;
+  const logRow = await queryOne(
+    `INSERT INTO sync_logs (user_id, repository_id, status, commits_fetched, started_at)
+     VALUES ($1, $2, 'failed', 0, $3)
+     RETURNING id`,
+    [uid, repo.id, startedAt]
+  );
+  const syncLogId = logRow.id;
 
-  const cachePath =
-    repo.local_cache_path || path.join(env.gitCacheDir, `repo-${repo.id}.git`);
+  const userCacheDir = path.join(env.gitCacheDir, `u-${uid}`);
+  const cachePath = repo.local_cache_path || path.join(userCacheDir, `repo-${repo.id}.git`);
 
   return withGitAuth(repo, async (envExtra, secrets) => {
     try {
-      if (!fs.existsSync(env.gitCacheDir)) {
-        fs.mkdirSync(env.gitCacheDir, { recursive: true });
+      const parentDir = path.dirname(cachePath);
+      if (!fs.existsSync(parentDir)) {
+        fs.mkdirSync(parentDir, { recursive: true });
       }
 
       if (!fs.existsSync(cachePath)) {
@@ -265,7 +204,6 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
       if (sinceDays && Number(sinceDays) > 0) {
         logArgs.push(`--since=${Number(sinceDays)}.days.ago`);
       } else if (repo.last_synced_at) {
-        // Overlap by 1 day and rely on UNIQUE(source_ref) deduplication
         const overlapDate = new Date(new Date(repo.last_synced_at).getTime() - 86400000);
         logArgs.push(`--since=${overlapDate.toISOString()}`);
       }
@@ -281,20 +219,22 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
       const { stdout } = await runGit(logArgs, { envExtra });
       const commits = parseGitLogOutput(stdout);
 
-      const insertStmt = db.prepare(
-        `INSERT OR IGNORE INTO work_items
-           (project_id, work_date, work_time, source_type, source_ref, category_id, title, summary, technical_detail, status)
-         VALUES (?, ?, ?, 'git', ?, ?, ?, ?, ?, 'done')`
-      );
-      const backfillTimeStmt = db.prepare(
-        `UPDATE work_items SET work_time = ? WHERE source_ref = ? AND work_time IS NULL`
-      );
+      // Resolve categories once before transaction
+      const categoryCache = new Map();
+      for (const c of commits) {
+        const catName = classifyCommitCategory(c.subject);
+        if (!categoryCache.has(catName)) {
+          const existing = await getCategoryByName(uid, catName);
+          const resolved = existing || (await findOrCreateCategory(uid, catName)).category;
+          categoryCache.set(catName, resolved.id);
+        }
+      }
 
-      let insertedCount = 0;
-      const insertTx = db.transaction((items) => {
-        for (const c of items) {
+      const insertedCount = await withTransaction(async (client) => {
+        let count = 0;
+        for (const c of commits) {
           const catName = classifyCommitCategory(c.subject);
-          const cat = getCategoryByName(catName) || findOrCreateCategory(catName).category;
+          const catId = categoryCache.get(catName);
           const cleanTitle = sanitizeText(c.subject).slice(0, 255);
           const cleanSummary = c.body ? sanitizeText(c.body) : null;
           const cleanDetail = c.stat
@@ -302,39 +242,34 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
             : `Commit ${c.hash.slice(0, 8)}`;
           const sourceRef = `git:${repo.id}:${c.hash}`;
 
-          const res = insertStmt.run(
-            repo.project_id,
-            c.workDate,
-            c.workTime,
-            sourceRef,
-            cat.id,
-            cleanTitle,
-            cleanSummary,
-            cleanDetail
+          const res = await client.query(
+            `INSERT INTO work_items
+               (user_id, project_id, work_date, work_time, source_type, source_ref, category_id, title, summary, technical_detail, status)
+             VALUES ($1, $2, $3, $4, 'git', $5, $6, $7, $8, $9, 'done')
+             ON CONFLICT (user_id, source_ref) DO NOTHING`,
+            [uid, repo.project_id, c.workDate, c.workTime, sourceRef, catId, cleanTitle, cleanSummary, cleanDetail]
           );
-          if (res.changes > 0) {
-            insertedCount += res.changes;
-          } else if (c.workTime) {
-            backfillTimeStmt.run(c.workTime, sourceRef);
-          }
+          count += res.rowCount;
         }
+        return count;
       });
-      insertTx(commits);
 
       const finishedAt = new Date().toISOString();
       const latestHash = commits[0]?.hash || repo.last_synced_hash || null;
 
-      db.prepare(
+      await query(
         `UPDATE git_repositories
-         SET local_cache_path = ?, last_synced_hash = ?, last_synced_at = ?
-         WHERE id = ?`
-      ).run(cachePath, latestHash, finishedAt, repo.id);
+         SET local_cache_path = $1, last_synced_hash = $2, last_synced_at = $3
+         WHERE id = $4 AND user_id = $5`,
+        [cachePath, latestHash, finishedAt, repo.id, uid]
+      );
 
-      db.prepare(
+      await query(
         `UPDATE sync_logs
-         SET status = 'success', commits_fetched = ?, error_message = NULL, finished_at = ?
-         WHERE id = ?`
-      ).run(insertedCount, finishedAt, syncLogId);
+         SET status = 'success', commits_fetched = $1, error_message = NULL, finished_at = $2
+         WHERE id = $3 AND user_id = $4`,
+        [insertedCount, finishedAt, syncLogId, uid]
+      );
 
       return {
         status: 'success',
@@ -347,11 +282,12 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
     } catch (err) {
       const finishedAt = new Date().toISOString();
       const safeError = sanitizeErrorMessage(err, secrets);
-      db.prepare(
+      await query(
         `UPDATE sync_logs
-         SET status = 'failed', error_message = ?, finished_at = ?
-         WHERE id = ?`
-      ).run(safeError, finishedAt, syncLogId);
+         SET status = 'failed', error_message = $1, finished_at = $2
+         WHERE id = $3 AND user_id = $4`,
+        [safeError, finishedAt, syncLogId, uid]
+      );
 
       const wrapped = new Error(safeError);
       wrapped.statusCode = 502;
@@ -360,7 +296,8 @@ export async function syncRepository(repoId, { sinceDays = null } = {}) {
   });
 }
 
-let activeSyncAllPromise = null;
+// Per-user mutex so users don't block each other during Sync All
+const activeSyncAllByUser = new Map();
 
 function isRepositoryStale(repo, maxAgeHours) {
   if (!repo.last_synced_at) return true;
@@ -369,17 +306,17 @@ function isRepositoryStale(repo, maxAgeHours) {
   return Date.now() - lastMs >= maxAgeHours * 3600 * 1000;
 }
 
-export async function syncAllRepositories({
-  sinceDays = null,
-  staleOnly = false,
-  maxAgeHours = 24,
-} = {}) {
-  if (activeSyncAllPromise) {
-    return activeSyncAllPromise;
+export async function syncAllRepositories(
+  userId,
+  { sinceDays = null, staleOnly = false, maxAgeHours = 24 } = {}
+) {
+  const uid = Number(userId);
+  if (activeSyncAllByUser.has(uid)) {
+    return activeSyncAllByUser.get(uid);
   }
 
-  activeSyncAllPromise = (async () => {
-    const activeRepos = listRepositories().filter((r) => r.is_active);
+  const job = (async () => {
+    const activeRepos = (await listRepositories(uid)).filter((r) => r.is_active);
     const targets = staleOnly
       ? activeRepos.filter((r) => isRepositoryStale(r, maxAgeHours))
       : activeRepos;
@@ -391,7 +328,7 @@ export async function syncAllRepositories({
 
     for (const repo of targets) {
       try {
-        const res = await syncRepository(repo.id, { sinceDays });
+        const res = await syncRepository(uid, repo.id, { sinceDays });
         syncedCount += 1;
         totalCommitsFetched += res.commits_fetched || 0;
         results.push({
@@ -423,9 +360,10 @@ export async function syncAllRepositories({
     };
   })();
 
+  activeSyncAllByUser.set(uid, job);
   try {
-    return await activeSyncAllPromise;
+    return await job;
   } finally {
-    activeSyncAllPromise = null;
+    activeSyncAllByUser.delete(uid);
   }
 }

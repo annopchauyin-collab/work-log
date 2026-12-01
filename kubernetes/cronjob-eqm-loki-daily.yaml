@@ -51,8 +51,6 @@ spec:
                   value: production
                 - name: TZ
                   value: Asia/Bangkok
-                - name: DATABASE_URL
-                  value: "file:/app/data/worklog.db"
                 - name: NODE_OPTIONS
                   value: "--dns-result-order=ipv4first"
               envFrom:

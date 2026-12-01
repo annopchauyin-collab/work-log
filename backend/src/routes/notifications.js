@@ -25,26 +25,27 @@ const batchDeleteSchema = z.object({
 export async function notificationRoutes(fastify) {
   fastify.get('/api/notifications', async (request) => {
     const limit = request.query?.limit ? Number(request.query.limit) : 30;
+    const data = await listNotifications(request.user.userId, { limit });
     return {
-      ...listNotifications({ limit }),
+      ...data,
       fcm_enabled: isChannelEnabled('fcm'),
       telegram_enabled: isChannelEnabled('telegram'),
     };
   });
 
   fastify.post('/api/notifications/:id/read', async (request, reply) => {
-    const ok = markNotificationRead(request.params.id);
+    const ok = await markNotificationRead(request.user.userId, request.params.id);
     if (!ok) return reply.code(404).send({ error: 'Notification not found.' });
     return { ok: true };
   });
 
-  fastify.post('/api/notifications/read-all', async () => {
-    const updated = markAllNotificationsRead();
+  fastify.post('/api/notifications/read-all', async (request) => {
+    const updated = await markAllNotificationsRead(request.user.userId);
     return { ok: true, updated };
   });
 
   fastify.delete('/api/notifications/:id', async (request, reply) => {
-    const ok = deleteNotification(request.params.id);
+    const ok = await deleteNotification(request.user.userId, request.params.id);
     if (!ok) return reply.code(404).send({ error: 'Notification not found.' });
     return { ok: true };
   });
@@ -54,12 +55,12 @@ export async function notificationRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid notification ids payload' });
     }
-    const deleted = deleteNotifications(parsed.data.ids);
+    const deleted = await deleteNotifications(request.user.userId, parsed.data.ids);
     return { ok: true, deleted };
   });
 
-  fastify.delete('/api/notifications', async () => {
-    const deleted = clearAllNotifications();
+  fastify.delete('/api/notifications', async (request) => {
+    const deleted = await clearAllNotifications(request.user.userId);
     return { ok: true, deleted };
   });
 
@@ -68,7 +69,7 @@ export async function notificationRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid FCM token payload' });
     }
-    const saved = registerFcmToken({
+    const saved = await registerFcmToken(request.user.userId, {
       token: parsed.data.token,
       device_label: parsed.data.device_label || null,
       user_agent: request.headers['user-agent'] || null,
@@ -81,20 +82,21 @@ export async function notificationRoutes(fastify) {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid FCM token payload' });
     }
-    const deleted = unregisterFcmToken(parsed.data.token);
+    const deleted = await unregisterFcmToken(request.user.userId, parsed.data.token);
     return { ok: true, deleted };
   });
 
-  fastify.post('/api/notifications/test', async () => {
+  fastify.post('/api/notifications/test', async (request) => {
+    const uid = request.user.userId;
     const nowText = new Date().toLocaleString('th-TH');
-    const notif = createAppNotification({
+    const notif = await createAppNotification(uid, {
       type: 'test',
       title: '🔔 ทดสอบการแจ้งเตือน Worklog Hub',
-      full_content: `ทดสอบส่งการแจ้งเตือนสำเร็จเมื่อ ${nowText}\n\nระบบพร้อมรับแจ้งเตือนสรุปงานประจำสัปดาห์ (Weekly Digest) และแจ้งเตือนอื่นๆ บนอุปกรณ์นี้แล้วครับ`,
+      full_content: `ทดสอบส่งการแจ้งเตือนสำเร็จเมื่อ ${nowText}\n\nระบบพร้อมรับแจ้งเตือนสำหรับบัญชีของคุณบนอุปกรณ์นี้แล้วครับ`,
     });
 
     const pushResult = isChannelEnabled('fcm')
-      ? await sendFcmPush({
+      ? await sendFcmPush(uid, {
           title: notif.title,
           body: notif.body_preview,
           data: {

@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import {
+  authenticateWebhookRequest,
   handleGrafanaWebhook,
   handleRelayNotification,
-  verifyWebhookKey,
 } from '../services/webhookService.js';
 
 const relaySchema = z
@@ -19,10 +19,13 @@ const relaySchema = z
   });
 
 export async function webhookRoutes(fastify, opts = {}) {
+  // Per-user webhook key authentication: routes notifications exclusively to the owning user
   fastify.addHook('preHandler', async (request, reply) => {
-    if (!verifyWebhookKey(request)) {
-      return reply.code(401).send({ error: 'Invalid or missing webhook key.' });
+    const auth = await authenticateWebhookRequest(request);
+    if (!auth) {
+      return reply.code(401).send({ error: 'Invalid or inactive user webhook key.' });
     }
+    request.webhookAuth = auth;
   });
 
   fastify.post('/api/webhooks/notify', async (request, reply) => {
@@ -31,7 +34,7 @@ export async function webhookRoutes(fastify, opts = {}) {
       return reply.code(400).send({ error: 'Invalid notify payload', details: parsed.error.flatten() });
     }
     const rawMsg = parsed.data.message || parsed.data.text || parsed.data.body || '';
-    return handleRelayNotification({
+    return handleRelayNotification(request.webhookAuth.userId, {
       title: parsed.data.title,
       message: rawMsg,
       source: parsed.data.source,
@@ -40,6 +43,8 @@ export async function webhookRoutes(fastify, opts = {}) {
   });
 
   fastify.post('/api/webhooks/grafana', async (request) => {
-    return handleGrafanaWebhook(request.body || {}, { aiClient: opts.aiClient });
+    return handleGrafanaWebhook(request.webhookAuth.userId, request.body || {}, {
+      aiClient: opts.aiClient,
+    });
   });
 }

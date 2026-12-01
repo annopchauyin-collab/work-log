@@ -1,64 +1,67 @@
-import { getDb } from '../db/index.js';
+import { query, queryOne } from '../db/index.js';
 
 function mapProject(row) {
   if (!row) return null;
   return {
     ...row,
     is_active: Boolean(row.is_active),
+    work_item_count: row.work_item_count !== undefined ? Number(row.work_item_count) : undefined,
+    repo_count: row.repo_count !== undefined ? Number(row.repo_count) : undefined,
   };
 }
 
-export function listProjects({ includeInactive = true } = {}) {
-  const db = getDb();
+export async function listProjects(userId, { includeInactive = true } = {}) {
   const sql = includeInactive
     ? `SELECT p.*,
-         (SELECT COUNT(*) FROM work_items wi WHERE wi.project_id = p.id) AS work_item_count,
-         (SELECT COUNT(*) FROM git_repositories gr WHERE gr.project_id = p.id) AS repo_count
+         (SELECT COUNT(*)::int FROM work_items wi WHERE wi.project_id = p.id AND wi.user_id = p.user_id) AS work_item_count,
+         (SELECT COUNT(*)::int FROM git_repositories gr WHERE gr.project_id = p.id AND gr.user_id = p.user_id) AS repo_count
        FROM projects p
+       WHERE p.user_id = $1
        ORDER BY p.is_active DESC, p.name ASC`
     : `SELECT p.*,
-         (SELECT COUNT(*) FROM work_items wi WHERE wi.project_id = p.id) AS work_item_count,
-         (SELECT COUNT(*) FROM git_repositories gr WHERE gr.project_id = p.id) AS repo_count
+         (SELECT COUNT(*)::int FROM work_items wi WHERE wi.project_id = p.id AND wi.user_id = p.user_id) AS work_item_count,
+         (SELECT COUNT(*)::int FROM git_repositories gr WHERE gr.project_id = p.id AND gr.user_id = p.user_id) AS repo_count
        FROM projects p
-       WHERE p.is_active = 1
+       WHERE p.user_id = $1 AND p.is_active = TRUE
        ORDER BY p.name ASC`;
-  return db.prepare(sql).all().map(mapProject);
+  const { rows } = await query(sql, [Number(userId)]);
+  return rows.map(mapProject);
 }
 
-export function getProjectById(id) {
-  const db = getDb();
-  const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(Number(id));
+export async function getProjectById(userId, id) {
+  const row = await queryOne('SELECT * FROM projects WHERE id = $1 AND user_id = $2', [
+    Number(id),
+    Number(userId),
+  ]);
   return mapProject(row);
 }
 
-export function getProjectBySlug(slug) {
+export async function getProjectBySlug(userId, slug) {
   if (!slug) return null;
-  const db = getDb();
-  const row = db
-    .prepare('SELECT * FROM projects WHERE LOWER(slug) = LOWER(?)')
-    .get(String(slug).trim());
+  const row = await queryOne(
+    'SELECT * FROM projects WHERE user_id = $1 AND LOWER(slug) = LOWER($2)',
+    [Number(userId), String(slug).trim()]
+  );
   return mapProject(row);
 }
 
-export function createProject({ name, slug, description = null, color = '#3B82F6' }) {
-  const db = getDb();
+export async function createProject(userId, { name, slug, description = null, color = '#3B82F6' }) {
   const normalizedSlug = slug
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  const info = db
-    .prepare(
-      `INSERT INTO projects (name, slug, description, color)
-       VALUES (?, ?, ?, ?)`
-    )
-    .run(name.trim(), normalizedSlug, description ?? null, color);
-  return getProjectById(info.lastInsertRowid);
+  const row = await queryOne(
+    `INSERT INTO projects (user_id, name, slug, description, color)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING *`,
+    [Number(userId), name.trim(), normalizedSlug, description ?? null, color]
+  );
+  return mapProject(row);
 }
 
-export function updateProject(id, data) {
-  const db = getDb();
-  const existing = getProjectById(id);
+export async function updateProject(userId, id, data) {
+  const existing = await getProjectById(userId, id);
   if (!existing) return null;
 
   const next = {
@@ -73,33 +76,41 @@ export function updateProject(id, data) {
         : existing.slug,
     description: data.description !== undefined ? data.description : existing.description,
     color: data.color !== undefined ? data.color : existing.color,
-    is_active: data.is_active !== undefined ? (data.is_active ? 1 : 0) : existing.is_active ? 1 : 0,
+    is_active: data.is_active !== undefined ? Boolean(data.is_active) : existing.is_active,
   };
 
-  db.prepare(
+  const row = await queryOne(
     `UPDATE projects
-     SET name = ?, slug = ?, description = ?, color = ?, is_active = ?
-     WHERE id = ?`
-  ).run(next.name, next.slug, next.description, next.color, next.is_active, Number(id));
-
-  return getProjectById(id);
+     SET name = $1, slug = $2, description = $3, color = $4, is_active = $5
+     WHERE id = $6 AND user_id = $7
+     RETURNING *`,
+    [next.name, next.slug, next.description, next.color, next.is_active, Number(id), Number(userId)]
+  );
+  return mapProject(row);
 }
 
-export function deleteProject(id) {
-  const db = getDb();
-  const existing = getProjectById(id);
+export async function deleteProject(userId, id) {
+  const existing = await getProjectById(userId, id);
   if (!existing) return { deleted: false, reason: 'not_found' };
 
-  const repoCount = db
-    .prepare('SELECT COUNT(*) AS cnt FROM git_repositories WHERE project_id = ?')
-    .get(Number(id)).cnt;
-  const itemCount = db
-    .prepare('SELECT COUNT(*) AS cnt FROM work_items WHERE project_id = ?')
-    .get(Number(id)).cnt;
+  const repoCnt = (
+    await queryOne('SELECT COUNT(*)::int AS cnt FROM git_repositories WHERE project_id = $1 AND user_id = $2', [
+      Number(id),
+      Number(userId),
+    ])
+  ).cnt;
+  const itemCnt = (
+    await queryOne('SELECT COUNT(*)::int AS cnt FROM work_items WHERE project_id = $1 AND user_id = $2', [
+      Number(id),
+      Number(userId),
+    ])
+  ).cnt;
 
-  if (repoCount > 0 || itemCount > 0) {
-    // Soft-disable when referenced by repositories or work items
-    db.prepare('UPDATE projects SET is_active = 0 WHERE id = ?').run(Number(id));
+  if (repoCnt > 0 || itemCnt > 0) {
+    await query('UPDATE projects SET is_active = FALSE WHERE id = $1 AND user_id = $2', [
+      Number(id),
+      Number(userId),
+    ]);
     return {
       deleted: true,
       soft_deleted: true,
@@ -107,6 +118,6 @@ export function deleteProject(id) {
     };
   }
 
-  db.prepare('DELETE FROM projects WHERE id = ?').run(Number(id));
+  await query('DELETE FROM projects WHERE id = $1 AND user_id = $2', [Number(id), Number(userId)]);
   return { deleted: true, soft_deleted: false };
 }
