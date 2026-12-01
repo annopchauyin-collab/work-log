@@ -121,24 +121,76 @@ function sliceSortedEntriesToObject(entries, limit) {
   return out;
 }
 
-export function listDailyLogNotes(date) {
+export async function resolveEqmTargetUserId(explicitUserId = null) {
+  if (explicitUserId !== null && explicitUserId !== undefined && Number(explicitUserId) > 0) {
+    return Number(explicitUserId);
+  }
+  const configuredUsernames =
+    Array.isArray(env.lokiTargetUsernames) && env.lokiTargetUsernames.length > 0
+      ? env.lokiTargetUsernames
+      : env.lokiTargetUsername
+      ? [env.lokiTargetUsername]
+      : [];
+
+  for (const uname of configuredUsernames) {
+    const found = await getUserByUsername(uname);
+    if (found && found.is_active) {
+      return Number(found.id);
+    }
+  }
+
+  const admin = await getPrimaryAdminUser();
+  if (!admin) {
+    throw new Error('No active admin user found for EQM Loki summary.');
+  }
+  return Number(admin.id);
+}
+
+export async function resolveEqmTargetUserIds(explicitUserId = null) {
+  if (explicitUserId !== null && explicitUserId !== undefined && Number(explicitUserId) > 0) {
+    return [Number(explicitUserId)];
+  }
+  const configuredUsernames =
+    Array.isArray(env.lokiTargetUsernames) && env.lokiTargetUsernames.length > 0
+      ? env.lokiTargetUsernames
+      : env.lokiTargetUsername
+      ? [env.lokiTargetUsername]
+      : [];
+
+  const resolvedIds = [];
+  for (const uname of configuredUsernames) {
+    const found = await getUserByUsername(uname);
+    if (found && found.is_active && !resolvedIds.includes(Number(found.id))) {
+      resolvedIds.push(Number(found.id));
+    }
+  }
+  if (resolvedIds.length > 0) {
+    return resolvedIds;
+  }
+
+  const primaryId = await resolveEqmTargetUserId(null);
+  return [primaryId];
+}
+
+export async function listDailyLogNotes(date, { user_id = null } = {}) {
   try {
-    const db = getDb();
-    return db
-      .prepare(
-        `SELECT id, log_date, message, created_by, status, created_at
-         FROM daily_log_notes
-         WHERE log_date = ?
-         ORDER BY id ASC`
-      )
-      .all(date);
+    const targetUserId = await resolveEqmTargetUserId(user_id);
+    const { rows } = await query(
+      `SELECT id, user_id, log_date, message, created_by, status, created_at
+       FROM daily_log_notes
+       WHERE user_id = $1 AND log_date = $2
+       ORDER BY id ASC`,
+      [targetUserId, date]
+    );
+    return rows;
   } catch (err) {
     console.warn(`[EQM Loki] Failed to fetch admin notes for ${date}: ${err.message}`);
     return [];
   }
 }
 
-export function addDailyLogNote({
+export async function addDailyLogNote({
+  user_id = null,
   log_date = getBangkokDateIso(),
   message,
   created_by = 'Developer',
@@ -151,18 +203,13 @@ export function addDailyLogNote({
   const cleanAuthor = created_by !== null && created_by !== undefined && String(created_by).trim() !== ''
     ? String(created_by).trim()
     : null;
-  const createdAt = getBangkokDateTime();
-  const db = getDb();
-  const info = db
-    .prepare(
-      `INSERT INTO daily_log_notes (log_date, message, created_by, status, created_at)
-       VALUES (?, ?, ?, ?, ?)`
-    )
-    .run(log_date, cleanMsg, cleanAuthor, status || 'resolved', createdAt);
-
-  return db
-    .prepare('SELECT id, log_date, message, created_by, status, created_at FROM daily_log_notes WHERE id = ?')
-    .get(Number(info.lastInsertRowid));
+  const targetUserId = await resolveEqmTargetUserId(user_id);
+  return queryOne(
+    `INSERT INTO daily_log_notes (user_id, log_date, message, created_by, status)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, user_id, log_date, message, created_by, status, created_at`,
+    [targetUserId, log_date, cleanMsg, cleanAuthor, status || 'resolved']
+  );
 }
 
 /**
@@ -451,19 +498,18 @@ export async function generateDailyLokiAiInsight(
   aiContext,
   adminNotes = [],
   {
+    userId = null,
     aiClient = null,
     models = null,
     timeoutMs = env.geminiTimeoutMs,
   } = {}
 ) {
-  const client =
-    aiClient ||
-    (env.geminiApiKey && env.geminiApiKey !== 'your-gemini-api-key'
-      ? new GoogleGenAI({ apiKey: env.geminiApiKey })
-      : null);
-
-  if (!client) {
-    console.warn('[EQM Loki AI] GEMINI_API_KEY is not configured; skipping AI insight.');
+  const targetUserId = await resolveEqmTargetUserId(userId);
+  let client = null;
+  try {
+    client = await getUserGeminiClient(targetUserId, aiClient);
+  } catch (err) {
+    console.warn(`[EQM Loki AI] User #${targetUserId} has no Gemini API Key configured; skipping AI insight (${err.message})`);
     return { insight: null, modelUsed: null, usage: null };
   }
 
@@ -684,6 +730,7 @@ export function buildDailyLokiMessage(
 export async function getDailyLokiSummary(
   date = null,
   {
+    userId = null,
     lokiUrl = env.lokiUrl,
     lokiQuery = env.lokiQuery,
     lokiLimit = env.lokiLimit,
@@ -739,7 +786,7 @@ export async function getDailyLokiSummary(
       targetDate,
       aiContext,
       adminNotes,
-      { aiClient }
+      { userId: targetUserId, aiClient }
     );
     displayStats.ai_note = aiInsight;
 
@@ -777,59 +824,74 @@ export async function runDailyEqmLokiSummary({
   aiClient = null,
   fetchImpl = fetch,
 } = {}) {
-  const targetUserId = await resolveEqmTargetUserId(userId);
+  const targetUserIds = await resolveEqmTargetUserIds(userId);
+  const primaryTargetUserId = targetUserIds[0];
   const targetDate = date || getBangkokDateIso();
-  console.log(`[EQM Loki] Summarizing daily log from Loki for date ${targetDate}...`);
+  console.log(
+    `[EQM Loki] Summarizing daily log from Loki for date ${targetDate} (recipients: ${targetUserIds.join(', ')})...`
+  );
 
-  const result = await getDailyLokiSummary(targetDate, { userId: targetUserId, aiClient, fetchImpl });
+  const result = await getDailyLokiSummary(targetDate, {
+    userId: primaryTargetUserId,
+    aiClient,
+    fetchImpl,
+  });
 
   console.log('==================== สรุปประสิทธิภาพระบบ EQM ประจำวัน ====================');
   console.log(result.message);
   console.log('=========================================================================');
 
   // ปิดการส่งแจ้งเตือนเข้า Telegram ไว้ชั่วคราว (ส่งเฉพาะ App Notification + FCM)
-  // const allowTelegram = sendTelegram && isChannelEnabled('telegram');
   const allowFcm = sendFcm && isChannelEnabled('fcm');
-
   const telegram = { sent: false, error: null, chunks: 0, skipped: true };
-  // const telegram = allowTelegram
-  //   ? await sendToTelegram(result.message, { fetchImpl })
-  //   : { sent: false, error: null, chunks: 0 };
 
-  const notif = await createAppNotification(targetUserId, {
-    type: 'eqm_loki_daily',
-    title: '📊 สรุปประสิทธิภาพระบบ EQM ประจำวัน',
-    full_content: result.message,
-    ref_type: 'eqm-cron',
-  });
+  const notifications = [];
+  let totalFcmSent = 0;
+  let totalFcmFailed = 0;
 
-  let fcm = { sent_count: 0, failed_count: 0, skipped: true };
-  if (allowFcm) {
-    fcm = await sendFcmPush(targetUserId, {
-      title: notif.title,
-      body: notif.body_preview,
-      data: {
-        type: 'eqm_loki_daily',
-        source: 'eqm-cron',
-        notification_id: String(notif.id),
-        url: `./?notification=${notif.id}`,
-      },
+  for (const recipientUserId of targetUserIds) {
+    const notif = await createAppNotification(recipientUserId, {
+      type: 'eqm_loki_daily',
+      title: '📊 สรุปประสิทธิภาพระบบ EQM ประจำวัน',
+      full_content: result.message,
+      ref_type: 'eqm-cron',
     });
-    console.log(
-      `[FCM] แจ้งเตือนสรุป EQM ประจำวัน: สำเร็จ ${fcm.sent_count}, ล้มเหลว ${fcm.failed_count}${
-        fcm.error ? ` (${fcm.error})` : ''
-      }`
-    );
+    notifications.push(notif);
+
+    if (allowFcm) {
+      const fcmRes = await sendFcmPush(recipientUserId, {
+        title: notif.title,
+        body: notif.body_preview,
+        data: {
+          type: 'eqm_loki_daily',
+          source: 'eqm-cron',
+          notification_id: String(notif.id),
+          url: `./?notification=${notif.id}`,
+        },
+      });
+      totalFcmSent += fcmRes.sent_count || 0;
+      totalFcmFailed += fcmRes.failed_count || 0;
+      console.log(
+        `[FCM] แจ้งเตือนสรุป EQM ประจำวัน (user #${recipientUserId}): สำเร็จ ${fcmRes.sent_count}, ล้มเหลว ${fcmRes.failed_count}${
+          fcmRes.error ? ` (${fcmRes.error})` : ''
+        }`
+      );
+    }
   }
 
+  const fcm = allowFcm
+    ? { sent_count: totalFcmSent, failed_count: totalFcmFailed, skipped: false }
+    : { sent_count: 0, failed_count: 0, skipped: true };
+
   console.log(
-    `[EQM Loki] เสร็จสิ้น (status=${result.status}, telegram=${telegram.sent}, notification_id=${notif.id})`
+    `[EQM Loki] เสร็จสิ้น (status=${result.status}, recipients=${targetUserIds.length}, telegram=${telegram.sent})`
   );
 
   return {
     ...result,
     telegram,
-    notification: notif,
+    notification: notifications[0] || null,
+    notifications,
     fcm,
   };
 }
