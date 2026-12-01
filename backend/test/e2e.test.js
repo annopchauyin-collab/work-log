@@ -662,7 +662,7 @@ test('Analytics Overview & Hybrid Work Calendar (Option C, 7-working-day cap)', 
 });
 
 test('On-Demand Commit Risk Review caches result and respects force re-run', async () => {
-  const { analyzeCommitRisk, getCommitRiskReview, getFilePriority, isIgnoredDiffFile } = await import(
+  const { analyzeCommitRisk, getCommitRiskReview, updateCommitRiskChecklist, getFilePriority, isIgnoredDiffFile } = await import(
     '../src/services/commitRiskService.js'
   );
 
@@ -763,10 +763,16 @@ test('On-Demand Commit Risk Review caches result and respects force re-run', asy
     assert.equal(second.cached, true);
     assert.equal(mockCalls, 1);
 
-    // Force re-run calls Gemini again
+    // Persist checked checklist item
+    const updatedChecklist = updateCommitRiskChecklist(target.id, [0, 99]);
+    assert.deepEqual(updatedChecklist.checked_checklist, [0]);
+    assert.deepEqual(getCommitRiskReview(target.id).checked_checklist, [0]);
+
+    // Force re-run calls Gemini again and resets checklist state
     const third = await analyzeCommitRisk(target.id, { force: true, aiClient: mockAi });
     assert.equal(third.cached, false);
     assert.equal(mockCalls, 2);
+    assert.deepEqual(third.checked_checklist, []);
 
     const fetched = getCommitRiskReview(target.id);
     assert.equal(fetched.risk_level, 'MEDIUM');

@@ -450,6 +450,7 @@ function mapReviewRow(row) {
     summary: row.summary,
     findings: safeParse(row.findings_json, []),
     deploy_checklist: safeParse(row.checklist_json, []),
+    checked_checklist: safeParse(row.checked_checklist_json, []),
     diff_stats: safeParse(row.diff_stats_json, {}),
     model_used: row.model_used,
     created_at: row.created_at,
@@ -522,13 +523,14 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
         'Commit นี้ไม่มีโค้ดที่เข้าเกณฑ์ตรวจ (อาจเป็นไฟล์ lockfile, ไฟล์ build หรือไฟล์ไบนารีทั้งหมด)';
       db.prepare(
         `INSERT INTO commit_risk_reviews
-           (work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, diff_stats_json, model_used, created_at, updated_at)
-         VALUES (?, ?, ?, 'LOW', ?, '[]', '[]', ?, 'skipped-no-code-diff', ?, ?)
+           (work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, checked_checklist_json, diff_stats_json, model_used, created_at, updated_at)
+         VALUES (?, ?, ?, 'LOW', ?, '[]', '[]', '[]', ?, 'skipped-no-code-diff', ?, ?)
          ON CONFLICT(work_item_id) DO UPDATE SET
            risk_level = excluded.risk_level,
            summary = excluded.summary,
            findings_json = excluded.findings_json,
            checklist_json = excluded.checklist_json,
+           checked_checklist_json = '[]',
            diff_stats_json = excluded.diff_stats_json,
            model_used = excluded.model_used,
            updated_at = excluded.updated_at`
@@ -590,13 +592,14 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
     const db = getDb();
     db.prepare(
       `INSERT INTO commit_risk_reviews
-         (work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, diff_stats_json, model_used, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (work_item_id, repository_id, commit_hash, risk_level, summary, findings_json, checklist_json, checked_checklist_json, diff_stats_json, model_used, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)
        ON CONFLICT(work_item_id) DO UPDATE SET
          risk_level = excluded.risk_level,
          summary = excluded.summary,
          findings_json = excluded.findings_json,
          checklist_json = excluded.checklist_json,
+         checked_checklist_json = '[]',
          diff_stats_json = excluded.diff_stats_json,
          model_used = excluded.model_used,
          updated_at = excluded.updated_at`
@@ -623,6 +626,33 @@ export async function analyzeCommitRisk(workItemId, { force = false, aiClient = 
   } finally {
     inFlightReviews.delete(id);
   }
+}
+
+export function updateCommitRiskChecklist(workItemId, checkedIndices) {
+  const db = getDb();
+  const existing = getCommitRiskReview(workItemId);
+  if (!existing) {
+    const err = new Error('Risk review not found.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const maxIdx = existing.deploy_checklist.length;
+  const clean = Array.from(
+    new Set(
+      (Array.isArray(checkedIndices) ? checkedIndices : [])
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < maxIdx)
+    )
+  ).sort((a, b) => a - b);
+
+  db.prepare(
+    `UPDATE commit_risk_reviews
+     SET checked_checklist_json = ?, updated_at = ?
+     WHERE work_item_id = ?`
+  ).run(JSON.stringify(clean), new Date().toISOString(), Number(workItemId));
+
+  return getCommitRiskReview(workItemId);
 }
 
 export function formatCommitRiskMarkdown(workItem, review) {

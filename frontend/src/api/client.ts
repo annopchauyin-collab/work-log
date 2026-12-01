@@ -203,6 +203,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ force }),
     }),
+  updateCommitRiskChecklist: (id: number, checked_checklist: number[]) =>
+    request<CommitRiskReview>(`/api/work-items/${id}/risk-review/checklist`, {
+      method: 'PATCH',
+      body: JSON.stringify({ checked_checklist }),
+    }),
   sendCommitRiskToTelegram: (id: number) =>
     request<{ sent: boolean; chunks: number }>(`/api/work-items/${id}/risk-review/telegram`, {
       method: 'POST',

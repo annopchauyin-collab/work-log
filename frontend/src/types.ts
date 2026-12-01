@@ -241,6 +241,7 @@ export interface CommitRiskReview {
   summary: string;
   findings: CommitRiskFinding[];
   deploy_checklist: string[];
+  checked_checklist?: number[];
   diff_stats: {
     total_files: number;
     reviewed_files: number;

@@ -103,6 +103,7 @@ export const CommitRiskModal: React.FC<CommitRiskModalProps> = ({
   const [sendingTg, setSendingTg] = useState(false);
   const [tgNotice, setTgNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
+  const [savingChecklist, setSavingChecklist] = useState(false);
 
   const runAnalysis = async (workItemId: number, force = false) => {
     setLoading(true);
@@ -111,6 +112,7 @@ export const CommitRiskModal: React.FC<CommitRiskModalProps> = ({
     try {
       const res = await api.analyzeCommitRisk(workItemId, force);
       setReview(res);
+      setCheckedSteps(new Set(res.checked_checklist || []));
       onReviewed(workItemId, res.risk_level);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ไม่สามารถวิเคราะห์ความเสี่ยงได้');
@@ -156,13 +158,26 @@ export const CommitRiskModal: React.FC<CommitRiskModalProps> = ({
     }
   };
 
-  const toggleStep = (idx: number) => {
-    setCheckedSteps((prev) => {
-      const next = new Set(prev);
-      if (next.has(idx)) next.delete(idx);
-      else next.add(idx);
-      return next;
-    });
+  const toggleStep = async (idx: number) => {
+    const prevSnapshot = new Set(checkedSteps);
+    const next = new Set(checkedSteps);
+    if (next.has(idx)) next.delete(idx);
+    else next.add(idx);
+    setCheckedSteps(next);
+
+    setSavingChecklist(true);
+    try {
+      const updated = await api.updateCommitRiskChecklist(
+        item.id,
+        Array.from(next).sort((a, b) => a - b)
+      );
+      setReview(updated);
+      setCheckedSteps(new Set(updated.checked_checklist || []));
+    } catch {
+      setCheckedSteps(prevSnapshot);
+    } finally {
+      setSavingChecklist(false);
+    }
   };
 
   const style = review ? RISK_STYLE[review.risk_level] || RISK_STYLE.LOW : null;
@@ -327,10 +342,15 @@ export const CommitRiskModal: React.FC<CommitRiskModalProps> = ({
 
               {review.deploy_checklist.length > 0 && (
                 <div className="space-y-2">
-                  <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-indigo-600" />
-                    เช็กลิสต์ก่อน/หลัง Deploy
-                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-indigo-600" />
+                      เช็กลิสต์ก่อน/หลัง Deploy ({checkedSteps.size}/{review.deploy_checklist.length})
+                    </h3>
+                    <span className="text-[11px] text-slate-400">
+                      {savingChecklist ? 'กำลังบันทึก...' : 'บันทึกอัตโนมัติ'}
+                    </span>
+                  </div>
                   <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 bg-white">
                     {review.deploy_checklist.map((step, idx) => (
                       <label

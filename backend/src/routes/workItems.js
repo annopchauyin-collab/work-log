@@ -9,6 +9,7 @@ import {
   analyzeCommitRisk,
   getCommitRiskReview,
   sendCommitRiskToTelegram,
+  updateCommitRiskChecklist,
 } from '../services/commitRiskService.js';
 
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
@@ -99,6 +100,17 @@ export async function workItemRoutes(fastify) {
   fastify.post('/api/work-items/:id/analyze-risk', async (request) => {
     const force = Boolean(request.body?.force);
     return analyzeCommitRisk(request.params.id, { force });
+  });
+
+  fastify.patch('/api/work-items/:id/risk-review/checklist', async (request, reply) => {
+    const schema = z.object({
+      checked_checklist: z.array(z.number().int().min(0)),
+    });
+    const parsed = schema.safeParse(request.body || {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid checklist payload' });
+    }
+    return updateCommitRiskChecklist(request.params.id, parsed.data.checked_checklist);
   });
 
   fastify.post('/api/work-items/:id/risk-review/telegram', async (request) => {

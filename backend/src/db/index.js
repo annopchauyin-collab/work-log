@@ -153,6 +153,7 @@ export function initDatabase(dbPath) {
       summary TEXT NOT NULL,
       findings_json TEXT NOT NULL,
       checklist_json TEXT NOT NULL,
+      checked_checklist_json TEXT NOT NULL DEFAULT '[]',
       diff_stats_json TEXT NOT NULL,
       model_used TEXT,
       created_at TEXT NOT NULL,
@@ -220,6 +221,11 @@ export function initDatabase(dbPath) {
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_started_date ON work_items(started_date);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_date_time ON work_items(work_date DESC, work_time DESC, id DESC);');
+
+  const reviewCols = db.prepare('PRAGMA table_info(commit_risk_reviews)').all();
+  if (reviewCols.length > 0 && !reviewCols.some((c) => c.name === 'checked_checklist_json')) {
+    db.exec("ALTER TABLE commit_risk_reviews ADD COLUMN checked_checklist_json TEXT NOT NULL DEFAULT '[]';");
+  }
 
   const insertCat = db.prepare(
     'INSERT OR IGNORE INTO categories (name, is_default) VALUES (?, 1)'
