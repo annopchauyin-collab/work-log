@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Bell, FolderKanban, GitBranch, LayoutDashboard, Loader2, LogOut, Zap } from 'lucide-react';
 import { api } from './api/client';
 import type { AppNotification } from './types';
@@ -9,7 +9,12 @@ import { ProjectsPage } from './pages/ProjectsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AiUsagePage } from './pages/AiUsagePage';
 import { NotificationDrawer } from './components/NotificationDrawer';
-import { listenForegroundMessages } from './lib/firebase';
+import {
+  isDesktopBrowser,
+  listenForegroundMessages,
+  showDesktopForegroundNotification,
+  syncDesktopFcmTokenIfGranted,
+} from './lib/firebase';
 
 type Tab = 'dashboard' | 'analytics' | 'ai-usage' | 'repositories' | 'projects';
 
@@ -22,7 +27,10 @@ export function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [initialNotifId, setInitialNotifId] = useState<number | null>(null);
 
+  const lastSyncAtRef = useRef<number>(0);
+
   const loadNotifications = useCallback(async () => {
+    lastSyncAtRef.current = Date.now();
     try {
       const res = await api.listNotifications(30);
       setNotifications(res.items);
@@ -32,6 +40,17 @@ export function App() {
     }
   }, []);
 
+  const openNotificationFromPush = useCallback(
+    (notificationId: number | null) => {
+      if (notificationId && Number.isInteger(notificationId) && notificationId > 0) {
+        setInitialNotifId(notificationId);
+      }
+      setNotifOpen(true);
+      loadNotifications();
+    },
+    [loadNotifications]
+  );
+
   useEffect(() => {
     api
       .me()
@@ -39,6 +58,11 @@ export function App() {
       .catch(() => setUsername(null))
       .finally(() => setAuthChecked(true));
   }, []);
+
+  useEffect(() => {
+    if (!isDesktopBrowser()) return;
+    document.title = unreadCount > 0 ? `(${unreadCount}) แจ้งเตือนใหม่ - Worklog Hub` : 'Worklog Hub';
+  }, [unreadCount]);
 
   useEffect(() => {
     if (!username) return;
@@ -51,23 +75,65 @@ export function App() {
       setNotifOpen(true);
     }
 
+    const desktop = isDesktopBrowser();
+    if (desktop) {
+      syncDesktopFcmTokenIfGranted();
+    }
+
     let unsubscribe = () => {};
-    listenForegroundMessages(() => {
+    listenForegroundMessages((payload) => {
       loadNotifications();
+      if (desktop) {
+        const rawId = payload.data?.notification_id;
+        const notifId = rawId && /^\d+$/.test(rawId) ? Number(rawId) : null;
+        showDesktopForegroundNotification({
+          title: payload.title,
+          body: payload.body,
+          notificationId: notifId,
+          onOpen: openNotificationFromPush,
+        });
+      }
     }).then((unsub) => {
       unsubscribe = unsub;
     });
 
-    const interval = setInterval(loadNotifications, 60000);
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'FCM_PUSH_RECEIVED') {
+        loadNotifications();
+      } else if (msg.type === 'OPEN_NOTIFICATION') {
+        const rawId = msg.notificationId;
+        const notifId = rawId && /^\d+$/.test(String(rawId)) ? Number(rawId) : null;
+        openNotificationFromPush(notifId);
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSyncAtRef.current > 30_000) {
+        loadNotifications();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       unsubscribe();
-      clearInterval(interval);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [username, loadNotifications]);
+  }, [username, loadNotifications, openNotificationFromPush]);
 
   const handleLogout = async () => {
     await api.logout().catch(() => {});
     setUsername(null);
+    setNotifications([]);
+    setUnreadCount(0);
   };
 
   if (!authChecked) {

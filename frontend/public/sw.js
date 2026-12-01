@@ -38,24 +38,45 @@ self.addEventListener('push', (event) => {
   const targetUrl = payload.data?.url || payload.fcmOptions?.link || './';
 
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: './icons/icon-192.png',
-      badge: './icons/favicon-32.png',
-      data: { ...(payload.data || {}), url: targetUrl },
-    })
+    Promise.all([
+      self.registration.showNotification(title, {
+        body,
+        icon: './icons/icon-192.png',
+        badge: './icons/favicon-32.png',
+        tag: payload.data?.notification_id ? `worklog-${payload.data.notification_id}` : undefined,
+        data: { ...(payload.data || {}), url: targetUrl },
+      }),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          client.postMessage({
+            type: 'FCM_PUSH_RECEIVED',
+            notificationId: payload.data?.notification_id || null,
+          });
+        }
+      }),
+    ])
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const rawUrl = event.notification.data?.url || './';
+  const notificationId = event.notification.data?.notification_id || null;
   const targetUrl = new URL(rawUrl, self.registration.scope).href;
+  const ua = self.navigator?.userAgent || '';
+  const isMobile = /iPad|iPhone|iPod|Android/i.test(ua);
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
+          if (!isMobile) {
+            client.postMessage({
+              type: 'OPEN_NOTIFICATION',
+              notificationId,
+            });
+            return client.focus();
+          }
           client.focus();
           if ('navigate' in client) {
             return client.navigate(targetUrl);

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { AppNotification } from '../types';
-import { requestAndRegisterFcmToken } from '../lib/firebase';
+import { isDesktopBrowser, requestAndRegisterFcmToken } from '../lib/firebase';
 
 interface NotificationDrawerProps {
   open: boolean;
@@ -189,6 +189,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   };
 
   const isGranted = permissionState === 'granted';
+  const showDesktopPrompt = isDesktopBrowser() && !isGranted;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/50 flex justify-end">
@@ -300,6 +301,28 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                 ล้างทั้งหมด
               </button>
             </div>
+          </div>
+        )}
+
+        {showDesktopPrompt && (
+          <div className="mx-4 mt-3 p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-center justify-between gap-2 shrink-0">
+            <span>
+              {permissionState === 'denied'
+                ? 'การแจ้งเตือนบนคอมถูกปิดกั้น กรุณาอนุญาตการแจ้งเตือนที่ไอคอนข้างแถบ URL ของเบราว์เซอร์'
+                : permissionState === 'unsupported'
+                  ? 'เบราว์เซอร์นี้ไม่รองรับการแจ้งเตือน (บนคอมต้องเปิดผ่าน HTTPS หรือ localhost)'
+                  : 'ยังไม่ได้เปิดรับแจ้งเตือนบนคอมพิวเตอร์เครื่องนี้'}
+            </span>
+            {permissionState === 'default' && (
+              <button
+                type="button"
+                disabled={pushLoading}
+                onClick={handleEnablePush}
+                className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-medium shrink-0 transition"
+              >
+                {pushLoading ? 'กำลังเปิด...' : 'เปิดแจ้งเตือน'}
+              </button>
+            )}
           </div>
         )}
 

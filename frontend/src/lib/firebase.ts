@@ -17,6 +17,14 @@ const VAPID_PUBLIC_KEY =
 
 const app = initializeApp(firebaseConfig);
 
+export function isDesktopBrowser(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && 'ontouchend' in document);
+  const isAndroid = /Android/i.test(ua);
+  return !isIos && !isAndroid;
+}
+
 export function isIosBrowserWithoutPwa(): boolean {
   const ua = window.navigator.userAgent || '';
   const isIos = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && 'ontouchend' in document);
@@ -33,6 +41,7 @@ export function detectDeviceLabel(): string {
   if (/Android/i.test(ua)) return 'Android';
   if (/Mac/i.test(ua)) return 'macOS Browser';
   if (/Windows/i.test(ua)) return 'Windows Browser';
+  if (/Linux/i.test(ua)) return 'Linux Browser';
   return 'Web Browser';
 }
 
@@ -82,6 +91,78 @@ export async function requestAndRegisterFcmToken(): Promise<{ ok: boolean; messa
 
   await api.registerFcmToken(token, detectDeviceLabel());
   return { ok: true, message: 'เปิดรับการแจ้งเตือนบนอุปกรณ์นี้เรียบร้อยแล้ว' };
+}
+
+export async function syncDesktopFcmTokenIfGranted(): Promise<void> {
+  if (!isDesktopBrowser()) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!('serviceWorker' in navigator)) return;
+
+  try {
+    const supported = await isSupported().catch(() => false);
+    if (!supported) return;
+
+    const registration = await navigator.serviceWorker.register('./sw.js');
+    await navigator.serviceWorker.ready;
+
+    const messaging = getMessaging(app);
+    const token = await getToken(messaging, {
+      vapidKey: VAPID_PUBLIC_KEY,
+      serviceWorkerRegistration: registration,
+    });
+
+    if (token) {
+      await api.registerFcmToken(token, detectDeviceLabel());
+    }
+  } catch {
+    // Ignore background token sync errors on desktop
+  }
+}
+
+export function showDesktopForegroundNotification(options: {
+  title?: string;
+  body?: string;
+  notificationId?: number | null;
+  onOpen?: (notificationId: number | null) => void;
+}): void {
+  if (!isDesktopBrowser()) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+  const title = options.title || 'Worklog Hub';
+  const body = options.body || '';
+  const notifId = options.notificationId ?? null;
+
+  try {
+    const notification = new Notification(title, {
+      body,
+      icon: './icons/icon-192.png',
+      tag: notifId ? `worklog-${notifId}` : 'worklog-notification',
+    });
+
+    notification.onclick = () => {
+      window.focus();
+      notification.close();
+      options.onOpen?.(notifId);
+    };
+  } catch {
+    // Fallback to Service Worker notification if window Notification constructor is blocked
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((registration) =>
+          registration.showNotification(title, {
+            body,
+            icon: './icons/icon-192.png',
+            badge: './icons/favicon-32.png',
+            tag: notifId ? `worklog-${notifId}` : 'worklog-notification',
+            data: {
+              notification_id: notifId ? String(notifId) : '',
+              url: notifId ? `./?notification=${notifId}` : './',
+            },
+          })
+        )
+        .catch(() => {});
+    }
+  }
 }
 
 export async function listenForegroundMessages(
