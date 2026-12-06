@@ -220,6 +220,47 @@ export interface WorkCalendarResponse {
   items: CalendarWorkItem[];
 }
 
+export interface WeeklyDigestRecord {
+  id: number;
+  digest_date: string;
+  start_date: string;
+  end_date: string;
+  summary_text: string;
+  item_count: number;
+  model_used: string | null;
+  created_at: string;
+}
+
+export interface WeeklyProjectBreakdown {
+  project_id: number | null;
+  project_name: string;
+  project_color: string;
+  count: number;
+  pct: number;
+}
+
+export interface WeeklyOverviewResponse {
+  week_start: string;
+  week_end: string;
+  include_sunday: boolean;
+  has_sunday_items: boolean;
+  auto_span: boolean;
+  max_span_days: number;
+  kpis: {
+    total_items: number;
+    active_days: number;
+    project_count: number;
+    git_count: number;
+    manual_count: number;
+    pinned_count: number;
+    blocker_count: number;
+  };
+  by_project: WeeklyProjectBreakdown[];
+  days: CalendarDayBucket[];
+  items: CalendarWorkItem[];
+  weekly_digest: WeeklyDigestRecord | null;
+}
+
 export type CommitRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 export interface CommitRiskFinding {

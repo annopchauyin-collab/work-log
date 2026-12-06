@@ -14,6 +14,7 @@ import type {
   SyncLog,
   WorkItem,
   WorkItemFilters,
+  WeeklyOverviewResponse,
   WorkCalendarResponse,
 } from '../types';
 
@@ -310,6 +311,22 @@ export const api = {
     if (params.max_span_days) sp.set('max_span_days', String(params.max_span_days));
     const qs = sp.toString();
     return request<WorkCalendarResponse>(`/api/analytics/calendar${qs ? `?${qs}` : ''}`);
+  },
+  getWeeklyOverview: (params: {
+    week_start?: string;
+    include_sunday?: boolean;
+    project_id?: number;
+    auto_span?: boolean;
+    max_span_days?: number;
+  } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.week_start) sp.set('week_start', params.week_start);
+    if (params.include_sunday !== undefined) sp.set('include_sunday', String(params.include_sunday));
+    if (params.project_id) sp.set('project_id', String(params.project_id));
+    if (params.auto_span !== undefined) sp.set('auto_span', String(params.auto_span));
+    if (params.max_span_days) sp.set('max_span_days', String(params.max_span_days));
+    const qs = sp.toString();
+    return request<WeeklyOverviewResponse>(`/api/analytics/weekly${qs ? `?${qs}` : ''}`);
   },
 
   // Notifications & FCM

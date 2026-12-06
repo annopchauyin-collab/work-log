@@ -4,14 +4,21 @@ import {
   AlertTriangle,
   BarChart3,
   CalendarDays,
+  CalendarRange,
   GitCommit,
   Loader2,
   Pin,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { AnalyticsOverview, Project, WorkCalendarResponse } from '../types';
+import type {
+  AnalyticsOverview,
+  Project,
+  WeeklyOverviewResponse,
+  WorkCalendarResponse,
+} from '../types';
 import { ActivityHeatmap } from '../components/ActivityHeatmap';
 import { WorkCalendarView } from '../components/WorkCalendarView';
+import { WeeklyOverviewView, getMondayOfWeekIso } from '../components/WeeklyOverviewView';
 
 function todayIso() {
   const d = new Date();
@@ -33,14 +40,19 @@ export const AnalyticsPage: React.FC = () => {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState('');
   const [periodDays, setPeriodDays] = useState<number>(90);
+  const [calendarMode, setCalendarMode] = useState<'weekly' | 'monthly'>('weekly');
+  const [weekStart, setWeekStart] = useState(getMondayOfWeekIso());
+  const [includeSunday, setIncludeSunday] = useState(false);
   const [month, setMonth] = useState(currentMonthIso());
   const [autoSpan, setAutoSpan] = useState(true);
   const [selectedDate, setSelectedDate] = useState<string | null>(todayIso());
 
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
   const [calendar, setCalendar] = useState<WorkCalendarResponse | null>(null);
+  const [weeklyOverview, setWeeklyOverview] = useState<WeeklyOverviewResponse | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingCalendar, setLoadingCalendar] = useState(true);
+  const [loadingWeekly, setLoadingWeekly] = useState(true);
 
   useEffect(() => {
     api
@@ -79,6 +91,22 @@ export const AnalyticsPage: React.FC = () => {
     }
   }, [month, projectId, autoSpan]);
 
+  const loadWeekly = useCallback(async () => {
+    setLoadingWeekly(true);
+    try {
+      const data = await api.getWeeklyOverview({
+        week_start: weekStart,
+        include_sunday: includeSunday,
+        project_id: projectId ? Number(projectId) : undefined,
+        auto_span: autoSpan,
+        max_span_days: 7,
+      });
+      setWeeklyOverview(data);
+    } finally {
+      setLoadingWeekly(false);
+    }
+  }, [weekStart, includeSunday, projectId, autoSpan]);
+
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
@@ -87,15 +115,20 @@ export const AnalyticsPage: React.FC = () => {
     loadCalendar();
   }, [loadCalendar]);
 
+  useEffect(() => {
+    loadWeekly();
+  }, [loadWeekly]);
+
   const handleSelectHeatmapDate = (dateIso: string) => {
     const targetMonth = dateIso.slice(0, 7);
     if (targetMonth !== month) setMonth(targetMonth);
+    setWeekStart(getMondayOfWeekIso(dateIso));
     setSelectedDate(dateIso);
   };
 
   const handleUpdateStartedDate = async (itemId: number, startedDate: string | null) => {
     await api.updateWorkItem(itemId, { started_date: startedDate });
-    await loadCalendar();
+    await Promise.all([loadCalendar(), loadWeekly()]);
   };
 
   const kpis = overview?.kpis;
@@ -208,18 +241,67 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Hybrid Work Calendar */}
-      <WorkCalendarView
-        calendar={calendar}
-        loading={loadingCalendar}
-        month={month}
-        autoSpan={autoSpan}
-        selectedDate={selectedDate}
-        onChangeMonth={setMonth}
-        onToggleAutoSpan={setAutoSpan}
-        onSelectDate={setSelectedDate}
-        onUpdateStartedDate={handleUpdateStartedDate}
-      />
+      {/* View Switcher: Weekly Overview (Report Card) vs Monthly Calendar */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+            <button
+              type="button"
+              onClick={() => setCalendarMode('weekly')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                calendarMode === 'weekly'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <CalendarRange className="w-3.5 h-3.5" />
+              ภาพรวมรายสัปดาห์ (แคปรายงาน)
+            </button>
+            <button
+              type="button"
+              onClick={() => setCalendarMode('monthly')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                calendarMode === 'monthly'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+              ปฏิทินรายเดือน
+            </button>
+          </div>
+        </div>
+
+        {calendarMode === 'weekly' ? (
+          <WeeklyOverviewView
+            data={weeklyOverview}
+            loading={loadingWeekly}
+            weekStart={weekStart}
+            includeSunday={includeSunday}
+            autoSpan={autoSpan}
+            projectFilterName={
+              projectId
+                ? projects.find((p) => String(p.id) === projectId)?.name || null
+                : null
+            }
+            onChangeWeekStart={setWeekStart}
+            onToggleIncludeSunday={setIncludeSunday}
+            onToggleAutoSpan={setAutoSpan}
+          />
+        ) : (
+          <WorkCalendarView
+            calendar={calendar}
+            loading={loadingCalendar}
+            month={month}
+            autoSpan={autoSpan}
+            selectedDate={selectedDate}
+            onChangeMonth={setMonth}
+            onToggleAutoSpan={setAutoSpan}
+            onSelectDate={setSelectedDate}
+            onUpdateStartedDate={handleUpdateStartedDate}
+          />
+        )}
+      </div>
 
       {/* Activity Heatmap */}
       {overview && (
