@@ -103,6 +103,48 @@ function roundRectPath(
   ctx.closePath();
 }
 
+function clipTextToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean || ctx.measureText(clean).width <= maxWidth) return clean;
+  let out = clean;
+  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxWidth) {
+    out = out.slice(0, -1);
+  }
+  return `${out.trimEnd()}…`;
+}
+
+function resolveSpanDisplayLabels(
+  spanItems: CalendarWorkItem[],
+  isPolished: boolean,
+  polishedByDate: Map<string, PolishedBullet[]>
+): string[] {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const s of spanItems) {
+    const pName = s.project_name || 'งานทั่วไป';
+    let text = s.title;
+    if (isPolished) {
+      const targetBullets = polishedByDate.get(s.work_date) || [];
+      const matched =
+        targetBullets.find((b) => (b.project_name || 'งานทั่วไป') === pName) ||
+        targetBullets[0];
+      if (matched && matched.text) {
+        text = matched.text;
+      }
+    }
+    const label = `${pName}: ${text}`;
+    if (!seen.has(label)) {
+      seen.add(label);
+      labels.push(label);
+    }
+  }
+  return labels;
+}
+
 function wrapTextLines(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -366,8 +408,11 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
           };
         });
 
+    const spanLabels = showSpanItems
+      ? resolveSpanDisplayLabels(day.spanVisible, isPolished, polishedByDate)
+      : [];
     const hasItems = measuredItems.length > 0;
-    const hasSpans = !isPolished && day.spanVisible.length > 0;
+    const hasSpans = spanLabels.length > 0;
     const hasCollapsed = !isPolished && day.collapsedCount > 0;
 
     let rightHeight = 0;
@@ -383,6 +428,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     return {
       ...day,
       measuredItems,
+      spanLabels,
       cardHeight,
     };
   });
@@ -461,15 +507,14 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
   ctx.font = `500 16px ${FONT_FAMILY}`;
   ctx.fillText(`ช่วงวันที่ ${rangeText}${filterSuffix}`, PAD_X, 90);
 
-  // Mode tag or AI headline
+  // Mode tag or AI headline (width-aware so it never overlaps KPI pills)
+  const kpiBlockW = 122 * 3 + 12 * 2;
+  const maxHeaderLeftW = W - PAD_X * 2 - kpiBlockW - 24;
   if (isPolished && polishedReport?.headline) {
     ctx.fillStyle = '#4338CA';
     ctx.font = `600 13.5px ${FONT_FAMILY}`;
-    const clippedHeadline =
-      polishedReport.headline.length > 78
-        ? `${polishedReport.headline.slice(0, 77)}…`
-        : polishedReport.headline;
-    ctx.fillText(`✨ ${clippedHeadline}`, PAD_X, 118);
+    const clippedHeadline = clipTextToWidth(ctx, `✨ ${polishedReport.headline}`, maxHeaderLeftW);
+    ctx.fillText(clippedHeadline, PAD_X, 118);
   } else {
     const subInfoParts = [
       data.include_sunday ? 'จันทร์–อาทิตย์' : 'จันทร์–เสาร์',
@@ -573,7 +618,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     const dt = parseIso(day.date);
     const dayFull = THAI_DAYS_FULL[dt.getDay()];
     const dayDateShort = formatThaiShortDate(day.date);
-    const hasWork = day.measuredItems.length > 0 || day.spanVisible.length > 0;
+    const hasWork = day.measuredItems.length > 0 || day.spanLabels.length > 0;
 
     // Row Card
     roundRectPath(ctx, PAD_X, curY, CONTENT_W, day.cardHeight, 14);
@@ -670,6 +715,19 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
           ctx.fillText(srcLabel, tagX + 7, tagY + 14);
           tagX += srcW + 8;
 
+          // Multi-day duration pill if item spans > 1 working day
+          if (m.item.working_days_count && m.item.working_days_count > 1) {
+            const spanPillText = `ต่อเนื่อง ${m.item.working_days_count} วัน`;
+            ctx.font = `500 11px ${FONT_FAMILY}`;
+            const spanPillW = Math.ceil(ctx.measureText(spanPillText).width) + 14;
+            roundRectPath(ctx, tagX, tagY, spanPillW, 20, 6);
+            ctx.fillStyle = '#EEF2FF';
+            ctx.fill();
+            ctx.fillStyle = '#4338CA';
+            ctx.fillText(spanPillText, tagX + 7, tagY + 14);
+            tagX += spanPillW + 8;
+          }
+
           // Blocker badge if blocked
           if (m.item.status === 'blocker') {
             const blkText = 'ติดปัญหา';
@@ -706,18 +764,15 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
         itemY += 28;
       }
 
-      // Ongoing span items note
-      if (!isPolished && day.spanVisible.length > 0) {
-        const spanSummary = day.spanVisible
-          .slice(0, 2)
-          .map((s) => `${s.project_name || 'งาน'}: ${s.title}`)
-          .join(' • ');
-        const extraSpan = day.spanVisible.length > 2 ? ` (+${day.spanVisible.length - 2})` : '';
+      // Ongoing span items note (works in both Raw and AI Polished modes)
+      if (day.spanLabels.length > 0) {
+        const spanSummary = day.spanLabels.slice(0, 2).join(' • ');
+        const extraSpan = day.spanLabels.length > 2 ? ` (+${day.spanLabels.length - 2})` : '';
         ctx.fillStyle = '#4F46E5';
         ctx.font = `500 12.5px ${FONT_FAMILY}`;
-        const clippedSpan =
-          spanSummary.length > 90 ? `${spanSummary.slice(0, 89)}…` : spanSummary;
-        ctx.fillText(`↳ งานต่อเนื่อง: ${clippedSpan}${extraSpan}`, rightX + 8, itemY + 16);
+        const fullSpanLine = `↳ ดำเนินการต่อเนื่อง: ${spanSummary}${extraSpan}`;
+        const clippedSpan = clipTextToWidth(ctx, fullSpanLine, RIGHT_COL_W - 24);
+        ctx.fillText(clippedSpan, rightX + 8, itemY + 16);
       }
     }
 

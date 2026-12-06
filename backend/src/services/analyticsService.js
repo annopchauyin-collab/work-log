@@ -393,7 +393,7 @@ export function getWorkCalendar({
 }
 
 
-function getMondayIso(dateStr = null) {
+export function getMondayIso(dateStr = null) {
   const base =
     dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
       ? parseDate(dateStr)

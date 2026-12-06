@@ -158,6 +158,33 @@ function prioritizeCompactItems(items: CalendarWorkItem[]): {
   };
 }
 
+function formatPolishedReportAsText(
+  data: WeeklyOverviewResponse,
+  report: WeeklyPolishedReport
+): string {
+  const lines: string[] = [];
+  lines.push(`📊 สรุปภาพรวมการทำงานประจำสัปดาห์ (${formatThaiRangeLabel(data.week_start, data.week_end)})`);
+  if (report.headline) {
+    lines.push(`✨ ${report.headline}`);
+  }
+  lines.push('');
+
+  for (const d of report.days || []) {
+    if (!d.bullets || d.bullets.length === 0) continue;
+    const dt = parseIso(d.date);
+    lines.push(`🗓 ${THAI_DAYS_FULL[dt.getDay()]} ${formatThaiShortDate(d.date)}`);
+    for (const b of d.bullets) {
+      lines.push(`• [${b.project_name || 'งานทั่วไป'}] ${b.text}`);
+    }
+    lines.push('');
+  }
+
+  if (report.overall_note) {
+    lines.push(`📝 ${report.overall_note}`);
+  }
+  return lines.join('\n').trim();
+}
+
 function todayIso(): string {
   return formatIso(new Date());
 }
@@ -185,6 +212,8 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const [copiedDigest, setCopiedDigest] = useState(false);
+  const [copiedPolished, setCopiedPolished] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
 
   // AI Polish state
   const [viewMode, setViewMode] = useState<'raw' | 'polished'>('raw');
@@ -199,21 +228,27 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
   const polishedReport = data?.polished_report || null;
 
-  // Sync viewMode when switching weeks or loading saved report from DB
+  // Sync viewMode & restore hiddenIds from saved polished_report.selected_ids so isPolishedStale stays accurate
   useEffect(() => {
     setPolishError('');
     setEditingPolished(false);
     if (data?.polished_report) {
       setViewMode('polished');
+      const selectedSet = new Set((data.polished_report.selected_ids || []).map(Number));
+      if (selectedSet.size > 0 && Array.isArray(data.items)) {
+        const restoredHidden = new Set<number>();
+        for (const it of data.items) {
+          if (!selectedSet.has(it.id)) restoredHidden.add(it.id);
+        }
+        setHiddenIds(restoredHidden);
+      } else {
+        setHiddenIds(new Set());
+      }
     } else {
       setViewMode('raw');
+      setHiddenIds(new Set());
     }
   }, [data?.week_start, data?.include_sunday, projectId, data?.polished_report?.id]);
-
-  // Reset hidden items when week changes
-  useEffect(() => {
-    setHiddenIds(new Set());
-  }, [weekStart, includeSunday, projectId]);
 
   const today = todayIso();
 
@@ -466,6 +501,27 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
     }
   };
 
+  const handleCopyPolished = async () => {
+    if (!data || !polishedReport) return;
+    const text = formatPolishedReportAsText(data, polishedReport);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedPolished(true);
+      setTimeout(() => setCopiedPolished(false), 2500);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      setCopiedPolished(true);
+      setTimeout(() => setCopiedPolished(false), 2500);
+    }
+  };
+
   const rangeLabel = data
     ? formatThaiRangeLabel(data.week_start, data.week_end)
     : formatThaiRangeLabel(weekStart, shiftDaysIso(weekStart, includeSunday ? 6 : 5));
@@ -474,28 +530,28 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-      {/* Top Toolbar */}
-      <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+      {/* Top Toolbar (iPhone-First Streamlined Layout) */}
+      <div className="p-3.5 sm:p-5 border-b border-slate-200 space-y-3">
+        {/* Row 1: Title + Week Stepper */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <CalendarRange className="w-5 h-5 text-indigo-600 shrink-0" />
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                ภาพรวมงานประจำสัปดาห์ (แนวตั้ง · {includeSunday ? 'จ.–อา.' : 'จ.–ส.'})
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                ภาพรวมรายสัปดาห์ ({includeSunday ? 'จ.–อา.' : 'จ.–ส.'})
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 truncate">
                 {rangeLabel}
-                {projectFilterName ? ` • เฉพาะ: ${projectFilterName}` : ''}
+                {projectFilterName ? ` • ${projectFilterName}` : ''}
               </p>
             </div>
           </div>
 
-          {/* Week Navigator */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => onChangeWeekStart(shiftWeekIso(weekStart, -1))}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+              className="p-2 sm:p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 active:bg-slate-200"
               title="สัปดาห์ก่อนหน้า"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -503,14 +559,14 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeWeekStart(getMondayOfWeekIso())}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              className="px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 active:bg-slate-200"
             >
               สัปดาห์นี้
             </button>
             <button
               type="button"
               onClick={() => onChangeWeekStart(shiftWeekIso(weekStart, 1))}
-              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+              className="p-2 sm:p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 active:bg-slate-200"
               title="สัปดาห์ถัดไป"
             >
               <ChevronRight className="w-4 h-4" />
@@ -518,160 +574,96 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
           </div>
         </div>
 
-        {/* Options & Export Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onToggleIncludeSunday(!includeSunday)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
-                includeSunday
-                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <span>รวมวันอาทิตย์</span>
-              {!includeSunday && data?.has_sunday_items && (
-                <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-semibold">
-                  มีงาน
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCompactMode((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
-                compactMode
-                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-              title="ยุบรายการย่อยเมื่อวันหนึ่งมีมากกว่า 4 รายการ"
-            >
-              <Layers className="w-3.5 h-3.5" />
-              โหมดกระชับ
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onToggleAutoSpan(!autoSpan)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
-                autoSpan
-                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              งานต่อเนื่อง
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCurateMode((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
-                curateMode
-                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-              title="เลือกซ่อนรายการที่ไม่ต้องการให้ติดไปในรูปก่อน Export"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              เลือกซ่อนรายการ
-              {visibleStats.hiddenCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-amber-200 text-amber-900 text-[10px] font-bold">
-                  ซ่อน {visibleStats.hiddenCount}
-                </span>
-              )}
-            </button>
-
-            {visibleStats.hiddenCount > 0 && (
-              <button
-                type="button"
-                onClick={resetHiddenItems}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-slate-500 hover:text-slate-800 hover:bg-slate-100"
-              >
-                <RotateCcw className="w-3 h-3" /> แสดงทั้งหมด
-              </button>
+        {/* Row 2: Primary Action Bar (2 Thumb-Friendly Actions + 1 Options Button) */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={loading || !data || exporting || editingPolished}
+            onClick={handleExportPng}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold shadow-sm transition"
+          >
+            {exporting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
             )}
-          </div>
-
-          {/* Primary Saturday Report Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={loading || !data || polishing || visibleStats.total === 0}
-              onClick={() => handlePolishWithAi(Boolean(polishedReport))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition"
-              title="ส่งรายการที่เลือกให้ AI สรุป/เกลาเป็นภาษาแบบรายงานผู้บริหาร (บันทึกลงฐานข้อมูล)"
-            >
-              {polishing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Wand2 className="w-3.5 h-3.5" />
-              )}
-              {polishing
-                ? 'AI กำลังเกลา...'
-                : polishedReport
-                ? 'เกลาใหม่ด้วย AI'
-                : 'เกลาข้อความด้วย AI'}
-            </button>
-
-            {hasDigest && (
-              <button
-                type="button"
-                onClick={handleCopyDigest}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition"
-              >
-                {copiedDigest ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" /> คัดลอกสรุปแล้ว!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" /> คัดลอกสรุปสัปดาห์ (AI)
-                  </>
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={loading || !data || exporting || editingPolished}
-              onClick={handleExportPng}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition"
-            >
-              {exporting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
+            <span>
               {exporting
                 ? 'กำลังสร้างรูป...'
                 : viewMode === 'polished' && polishedReport
                 ? 'บันทึกรูป (ฉบับ AI)'
-                : 'บันทึกรูปภาพ (PNG)'}
+                : 'บันทึกรูป PNG'}
+            </span>
+          </button>
+
+          {polishedReport && viewMode === 'polished' ? (
+            <button
+              type="button"
+              onClick={handleCopyPolished}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 active:bg-violet-200 text-violet-700 text-xs sm:text-sm font-semibold transition"
+            >
+              {copiedPolished ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-600" /> คัดลอกแล้ว!
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4" /> คัดลอกข้อความ
+                </>
+              )}
             </button>
-          </div>
+          ) : (
+            <button
+              type="button"
+              disabled={loading || !data || polishing || visibleStats.total === 0}
+              onClick={() => handlePolishWithAi(Boolean(polishedReport))}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:bg-violet-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold shadow-sm transition"
+            >
+              {polishing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Wand2 className="w-4 h-4" />
+              )}
+              <span>{polishing ? 'AI กำลังเกลา...' : 'เกลาด้วย AI'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setOptionsOpen((v) => !v)}
+            className={`relative inline-flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl border text-xs sm:text-sm font-medium transition shrink-0 ${
+              optionsOpen || curateMode || visibleStats.hiddenCount > 0
+                ? 'bg-slate-900 border-slate-900 text-white'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+            title="ตัวเลือกเพิ่มเติม"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span className="hidden sm:inline">ตัวเลือก</span>
+            {((!includeSunday && data?.has_sunday_items) || visibleStats.hiddenCount > 0) && (
+              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white" />
+            )}
+          </button>
         </div>
 
-        {/* Mode Switcher: Raw Items vs AI Polished Report */}
+        {/* Row 3: Clean iOS-Style Segmented Mode Switcher (only when polishedReport exists) */}
         {polishedReport && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="grid grid-cols-2 sm:inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1">
               <button
                 type="button"
                 onClick={() => {
                   setViewMode('polished');
                   setCurateMode(false);
                 }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                   viewMode === 'polished'
-                    ? 'bg-violet-600 text-white shadow-sm'
+                    ? 'bg-white text-violet-700 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                ฉบับ AI เกลาแล้ว (บันทึกแล้ว)
+                ฉบับ AI เกลาแล้ว
               </button>
               <button
                 type="button"
@@ -679,7 +671,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                   setViewMode('raw');
                   setEditingPolished(false);
                 }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                   viewMode === 'raw'
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -690,7 +682,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
             </div>
 
             {viewMode === 'polished' && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-end gap-2">
                 {savedNotice && (
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
                     <Check className="w-3.5 h-3.5" /> บันทึกแล้ว
@@ -700,17 +692,17 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                   <button
                     type="button"
                     onClick={startEditingPolished}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
                   >
                     <PenLine className="w-3.5 h-3.5" /> แก้ไขข้อความ
                   </button>
                 ) : (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 w-full sm:w-auto">
                     <button
                       type="button"
                       disabled={savingDraft}
                       onClick={() => setEditingPolished(false)}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600"
+                      className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600"
                     >
                       ยกเลิก
                     </button>
@@ -718,7 +710,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                       type="button"
                       disabled={savingDraft}
                       onClick={handleSavePolishedEdits}
-                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
                     >
                       {savingDraft ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -729,6 +721,151 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible Options Drawer (Keeps iPhone Screen Clean) */}
+        {optionsOpen && (
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-3">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleIncludeSunday(!includeSunday)}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg border text-xs font-medium transition ${
+                  includeSunday
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : 'bg-white border-slate-200 text-slate-600'
+                }`}
+              >
+                <span>รวมวันอาทิตย์</span>
+                {!includeSunday && data?.has_sunday_items && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-semibold">
+                    มีงาน
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleAutoSpan(!autoSpan)}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg border text-xs font-medium transition ${
+                  autoSpan
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                    : 'bg-white border-slate-200 text-slate-600'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>งานต่อเนื่อง</span>
+              </button>
+
+              {viewMode === 'raw' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCompactMode((v) => !v)}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg border text-xs font-medium transition ${
+                      compactMode
+                        ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>โหมดกระชับ</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCurateMode((v) => !v)}
+                    className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg border text-xs font-medium transition ${
+                      curateMode
+                        ? 'bg-amber-50 border-amber-300 text-amber-800'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>เลือกซ่อน{visibleStats.hiddenCount > 0 ? ` (${visibleStats.hiddenCount})` : ''}</span>
+                  </button>
+                </>
+              )}
+
+              {polishedReport && (
+                <button
+                  type="button"
+                  disabled={loading || !data || polishing || visibleStats.total === 0}
+                  onClick={() => handlePolishWithAi(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg border border-violet-200 bg-violet-50 hover:bg-violet-100 disabled:opacity-50 text-violet-700 text-xs font-semibold transition"
+                >
+                  {polishing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wand2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>เกลาใหม่ด้วย AI</span>
+                </button>
+              )}
+
+              {hasDigest && (
+                <button
+                  type="button"
+                  onClick={handleCopyDigest}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-700 text-xs font-medium transition"
+                >
+                  {copiedDigest ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" /> คัดลอก Digest แล้ว
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" /> คัดลอก Digest
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {visibleStats.hiddenCount > 0 && (
+              <div className="flex items-center justify-between text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                <span>กำลังซ่อนอยู่ {visibleStats.hiddenCount} รายการ</span>
+                <button
+                  type="button"
+                  onClick={resetHiddenItems}
+                  className="inline-flex items-center gap-1 font-semibold underline"
+                >
+                  <RotateCcw className="w-3 h-3" /> แสดงทั้งหมด
+                </button>
+              </div>
+            )}
+
+            {hasDigest && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 text-xs">
+                <label className="inline-flex items-center gap-2 text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeDigestInImage}
+                    onChange={(e) => setIncludeDigestInImage(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>แนบ AI Weekly Digest ท้ายรูป PNG</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setDigestExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-medium"
+                >
+                  {digestExpanded ? (
+                    <>
+                      ซ่อน Digest <ChevronUp className="w-3.5 h-3.5" />
+                    </>
+                  ) : (
+                    <>
+                      ดู Digest ({data?.weekly_digest?.digest_date}){' '}
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
               </div>
             )}
           </div>
@@ -751,37 +888,6 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
         {polishError && (
           <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
             {polishError}
-          </div>
-        )}
-
-        {hasDigest && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-            <label className="inline-flex items-center gap-2 text-slate-600 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeDigestInImage}
-                onChange={(e) => setIncludeDigestInImage(e.target.checked)}
-                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-              />
-              <span>แนบข้อความ AI Weekly Digest ไว้ท้ายรูป PNG ด้วย</span>
-            </label>
-
-            <button
-              type="button"
-              onClick={() => setDigestExpanded((v) => !v)}
-              className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-medium"
-            >
-              {digestExpanded ? (
-                <>
-                  ซ่อนข้อความสรุปสัปดาห์ <ChevronUp className="w-3.5 h-3.5" />
-                </>
-              ) : (
-                <>
-                  ดูข้อความสรุปสัปดาห์ ({data?.weekly_digest?.digest_date}){' '}
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </>
-              )}
-            </button>
           </div>
         )}
 
@@ -921,7 +1027,24 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                   const dayName = THAI_DAYS_FULL[dt.getDay()];
                   const dateShort = formatThaiShortDate(pDay.date);
                   const isToday = pDay.date === today;
-                  const hasAnyWork = pDay.bullets.length > 0;
+                  const matchingRawDay = dayRows.find((r) => r.date === pDay.date);
+                  const spanLabels: string[] = [];
+                  if (autoSpan && matchingRawDay && matchingRawDay.spanVisible.length > 0) {
+                    const seen = new Set<string>();
+                    for (const s of matchingRawDay.spanVisible) {
+                      const pName = s.project_name || 'งานทั่วไป';
+                      const targetDay = polishedReport.days.find((d) => d.date === s.work_date);
+                      const matchedBullet =
+                        targetDay?.bullets.find((b) => (b.project_name || 'งานทั่วไป') === pName) ||
+                        targetDay?.bullets[0];
+                      const label = `${pName}: ${matchedBullet?.text || s.title}`;
+                      if (!seen.has(label)) {
+                        seen.add(label);
+                        spanLabels.push(label);
+                      }
+                    }
+                  }
+                  const hasAnyWork = pDay.bullets.length > 0 || spanLabels.length > 0;
 
                   return (
                     <div
@@ -1022,6 +1145,19 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                                 >
                                   <Plus className="w-3.5 h-3.5" /> เพิ่มประเด็นวันนี้
                                 </button>
+                              )}
+                              {!editingPolished && spanLabels.length > 0 && (
+                                <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-indigo-700">
+                                  <span className="font-semibold">↳ ดำเนินการต่อเนื่อง:</span>
+                                  {spanLabels.map((lbl, sIdx) => (
+                                    <span
+                                      key={`pspan-${pDay.date}-${sIdx}`}
+                                      className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-indigo-700"
+                                    >
+                                      {lbl}
+                                    </span>
+                                  ))}
+                                </div>
                               )}
                             </>
                           )}

@@ -5,7 +5,7 @@ import { getDb } from '../db/index.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { recordAiUsage } from './aiUsageService.js';
 import { extractSystemNames, TONE_INSTRUCTIONS } from './aiPrompts.js';
-import { getWeeklyOverview } from './analyticsService.js';
+import { getMondayIso, getWeeklyOverview } from './analyticsService.js';
 
 const FALLBACK_MODELS = Array.from(
   new Set(
@@ -165,7 +165,7 @@ export async function polishWeeklyReport({
     week_start,
     include_sunday,
     project_id,
-    auto_span: false,
+    auto_span: true,
   });
 
   const hiddenSet = new Set((hidden_ids || []).map((id) => Number(id)));
@@ -221,11 +221,15 @@ export async function polishWeeklyReport({
       const pName = it.project_name || 'งานทั่วไป';
       const pinTag = it.is_pinned ? ' [งานสำคัญ]' : '';
       const statusTag = it.status === 'blocker' ? ' [ติดปัญหา]' : '';
+      const spanTag =
+        it.working_days_count && it.working_days_count > 1 && it.effective_start
+          ? ` [ทำต่อเนื่อง ${it.working_days_count} วัน: ${it.effective_start} ถึง ${it.effective_end}]`
+          : '';
       const title = sanitizeText(it.title || '').slice(0, 220);
       const summary = sanitizeText(it.summary || '').slice(0, 260);
       const line = summary && summary !== title
-        ? `- [${pName}] (${it.category_name || 'ทั่วไป'})${pinTag}${statusTag} ${title} :: ${summary}`
-        : `- [${pName}] (${it.category_name || 'ทั่วไป'})${pinTag}${statusTag} ${title}`;
+        ? `- [${pName}] (${it.category_name || 'ทั่วไป'})${pinTag}${statusTag}${spanTag} ${title} :: ${summary}`
+        : `- [${pName}] (${it.category_name || 'ทั่วไป'})${pinTag}${statusTag}${spanTag} ${title}`;
       inputLines.push(line);
     }
   }
@@ -381,9 +385,14 @@ export function updateSavedPolishedReport({
   overall_note = '',
 }) {
   const db = getDb();
+  const normalizedWeekStart = getMondayIso(week_start);
   const pid = project_id ? Number(project_id) : 0;
   const incSun = include_sunday ? 1 : 0;
-  const existing = getSavedPolishedReport({ week_start, project_id, include_sunday });
+  const existing = getSavedPolishedReport({
+    week_start: normalizedWeekStart,
+    project_id,
+    include_sunday,
+  });
   if (!existing) {
     const err = new Error('ไม่พบรายงานฉบับเกลาของสัปดาห์นี้');
     err.statusCode = 404;
@@ -415,12 +424,16 @@ export function updateSavedPolishedReport({
     JSON.stringify(sanitizedDays),
     String(overall_note || '').trim(),
     now,
-    week_start,
+    normalizedWeekStart,
     pid,
     incSun
   );
 
-  return getSavedPolishedReport({ week_start, project_id, include_sunday });
+  return getSavedPolishedReport({
+    week_start: normalizedWeekStart,
+    project_id,
+    include_sunday,
+  });
 }
 
 export function deleteSavedPolishedReport({
@@ -429,11 +442,12 @@ export function deleteSavedPolishedReport({
   project_id = null,
 }) {
   const db = getDb();
+  const normalizedWeekStart = getMondayIso(week_start);
   const pid = project_id ? Number(project_id) : 0;
   const incSun = include_sunday ? 1 : 0;
   db.prepare(
     `DELETE FROM weekly_polished_reports
      WHERE week_start = ? AND project_id = ? AND include_sunday = ?`
-  ).run(week_start, pid, incSun);
+  ).run(normalizedWeekStart, pid, incSun);
   return { deleted: true };
 }
