@@ -4,7 +4,7 @@
 
 @layer base {
   body {
-    font-family: 'Noto Sans Thai', Inter, system-ui, sans-serif;
+    font-family: 'Bai Jamjuree', Inter, system-ui, sans-serif;
     padding-bottom: env(safe-area-inset-bottom);
   }
 

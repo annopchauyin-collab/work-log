@@ -1,4 +1,4 @@
-const CACHE_NAME = 'worklog-hub-v4';
+const CACHE_NAME = 'worklog-hub-v5';
 const STATIC_ASSETS = [
   './',
   './index.html',

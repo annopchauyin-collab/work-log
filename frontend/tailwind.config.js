@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Noto Sans Thai"', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['"Bai Jamjuree"', 'Inter', 'system-ui', 'sans-serif'],
       },
     },
   },

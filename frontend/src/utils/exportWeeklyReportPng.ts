@@ -44,7 +44,7 @@ const THAI_MONTHS_SHORT = [
 
 const COMPACT_DAY_LIMIT = 4;
 const FONT_FAMILY =
-  '"Sarabun", "Noto Sans Thai", "Sukhumvit Set", "Thonburi", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  '"Bai Jamjuree", "Inter", "Sukhumvit Set", "Thonburi", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
 function parseIso(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
@@ -274,8 +274,14 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     }
   }
 
-  if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready.catch(() => {});
+  if (document.fonts) {
+    await Promise.all([
+      document.fonts.load('400 16px "Bai Jamjuree"'),
+      document.fonts.load('500 16px "Bai Jamjuree"'),
+      document.fonts.load('600 16px "Bai Jamjuree"'),
+      document.fonts.load('700 28px "Bai Jamjuree"'),
+      document.fonts.ready,
+    ]).catch(() => {});
   }
 
   const W = 1160;
