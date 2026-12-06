@@ -396,7 +396,7 @@ export function getWorkCalendar({
 function getMondayIso(dateStr = null) {
   const base =
     dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
-      ? parseIsoDate(dateStr)
+      ? parseDate(dateStr)
       : (() => {
           const now = new Date();
           return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
@@ -404,7 +404,7 @@ function getMondayIso(dateStr = null) {
   const dow = base.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
   const diffToMonday = dow === 0 ? -6 : 1 - dow;
   base.setDate(base.getDate() + diffToMonday);
-  return formatIsoDate(base);
+  return formatDate(base);
 }
 
 export function getWeeklyOverview({
@@ -566,6 +566,38 @@ export function getWeeklyOverview({
     weeklyDigest = null;
   }
 
+  // Find saved AI-polished weekly report if available
+  let polishedReport = null;
+  try {
+    const pid = project_id ? Number(project_id) : 0;
+    const incSun = include_sunday ? 1 : 0;
+    const row = db
+      .prepare(
+        `SELECT * FROM weekly_polished_reports
+         WHERE week_start = ? AND project_id = ? AND include_sunday = ?`
+      )
+      .get(mondayIso, pid, incSun);
+    if (row) {
+      polishedReport = {
+        id: row.id,
+        week_start: row.week_start,
+        week_end: row.week_end,
+        project_id: row.project_id === 0 ? null : row.project_id,
+        include_sunday: Boolean(row.include_sunday),
+        source_hash: row.source_hash,
+        selected_ids: JSON.parse(row.selected_ids_json || '[]'),
+        headline: row.headline || '',
+        days: JSON.parse(row.days_json || '[]'),
+        overall_note: row.overall_note || '',
+        model_used: row.model_used || null,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      };
+    }
+  } catch {
+    polishedReport = null;
+  }
+
   return {
     week_start: mondayIso,
     week_end: weekEnd,
@@ -586,5 +618,6 @@ export function getWeeklyOverview({
     days: visibleDays,
     items: weekItems,
     weekly_digest: weeklyDigest,
+    polished_report: polishedReport,
   };
 }

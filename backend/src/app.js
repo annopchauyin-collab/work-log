@@ -74,7 +74,7 @@ export async function buildApp(options = {}) {
   await fastify.register(repositoryRoutes);
   await fastify.register(workItemRoutes);
   await fastify.register(aiRoutes, { aiClient: options.aiClient });
-  await fastify.register(analyticsRoutes);
+  await fastify.register(analyticsRoutes, { aiClient: options.aiClient });
   await fastify.register(notificationRoutes);
   await fastify.register(webhookRoutes, { aiClient: options.aiClient });
   await fastify.register(aiGatewayRoutes, { proxyFetch: options.proxyFetch });

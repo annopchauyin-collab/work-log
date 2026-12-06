@@ -239,6 +239,33 @@ export interface WeeklyProjectBreakdown {
   pct: number;
 }
 
+export interface PolishedBullet {
+  project_name: string;
+  project_color: string;
+  text: string;
+}
+
+export interface PolishedDay {
+  date: string;
+  bullets: PolishedBullet[];
+}
+
+export interface WeeklyPolishedReport {
+  id: number;
+  week_start: string;
+  week_end: string;
+  project_id: number | null;
+  include_sunday: boolean;
+  source_hash: string;
+  selected_ids: number[];
+  headline: string;
+  days: PolishedDay[];
+  overall_note: string;
+  model_used: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface WeeklyOverviewResponse {
   week_start: string;
   week_end: string;
@@ -259,6 +286,7 @@ export interface WeeklyOverviewResponse {
   days: CalendarDayBucket[];
   items: CalendarWorkItem[];
   weekly_digest: WeeklyDigestRecord | null;
+  polished_report: WeeklyPolishedReport | null;
 }
 
 export type CommitRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';

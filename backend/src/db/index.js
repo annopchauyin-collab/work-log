@@ -120,6 +120,23 @@ export function initDatabase(dbPath) {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS weekly_polished_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      week_start TEXT NOT NULL,
+      week_end TEXT NOT NULL,
+      project_id INTEGER NOT NULL DEFAULT 0,
+      include_sunday INTEGER NOT NULL DEFAULT 0,
+      source_hash TEXT NOT NULL,
+      selected_ids_json TEXT NOT NULL,
+      headline TEXT NOT NULL DEFAULT '',
+      days_json TEXT NOT NULL,
+      overall_note TEXT NOT NULL DEFAULT '',
+      model_used TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(week_start, project_id, include_sunday)
+    );
+
     CREATE TABLE IF NOT EXISTS fcm_tokens (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       token TEXT NOT NULL UNIQUE,

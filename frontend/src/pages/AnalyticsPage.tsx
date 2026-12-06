@@ -53,6 +53,7 @@ export const AnalyticsPage: React.FC = () => {
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingCalendar, setLoadingCalendar] = useState(true);
   const [loadingWeekly, setLoadingWeekly] = useState(true);
+  const [weeklyError, setWeeklyError] = useState('');
 
   useEffect(() => {
     api
@@ -93,6 +94,7 @@ export const AnalyticsPage: React.FC = () => {
 
   const loadWeekly = useCallback(async () => {
     setLoadingWeekly(true);
+    setWeeklyError('');
     try {
       const data = await api.getWeeklyOverview({
         week_start: weekStart,
@@ -102,6 +104,9 @@ export const AnalyticsPage: React.FC = () => {
         max_span_days: 7,
       });
       setWeeklyOverview(data);
+    } catch (err) {
+      setWeeklyOverview(null);
+      setWeeklyError(err instanceof Error ? err.message : 'ไม่สามารถโหลดภาพรวมรายสัปดาห์ได้');
     } finally {
       setLoadingWeekly(false);
     }
@@ -276,9 +281,11 @@ export const AnalyticsPage: React.FC = () => {
           <WeeklyOverviewView
             data={weeklyOverview}
             loading={loadingWeekly}
+            error={weeklyError}
             weekStart={weekStart}
             includeSunday={includeSunday}
             autoSpan={autoSpan}
+            projectId={projectId ? Number(projectId) : null}
             projectFilterName={
               projectId
                 ? projects.find((p) => String(p.id) === projectId)?.name || null
@@ -287,6 +294,10 @@ export const AnalyticsPage: React.FC = () => {
             onChangeWeekStart={setWeekStart}
             onToggleIncludeSunday={setIncludeSunday}
             onToggleAutoSpan={setAutoSpan}
+            onRetry={loadWeekly}
+            onPolishedReportChange={(report) =>
+              setWeeklyOverview((prev) => (prev ? { ...prev, polished_report: report } : prev))
+            }
           />
         ) : (
           <WorkCalendarView

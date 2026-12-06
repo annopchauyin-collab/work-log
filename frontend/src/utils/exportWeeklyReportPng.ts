@@ -1,4 +1,9 @@
-import type { CalendarWorkItem, WeeklyOverviewResponse } from '../types';
+import type {
+  CalendarWorkItem,
+  PolishedBullet,
+  WeeklyOverviewResponse,
+  WeeklyPolishedReport,
+} from '../types';
 
 export interface ExportWeeklyReportOptions {
   data: WeeklyOverviewResponse;
@@ -7,6 +12,7 @@ export interface ExportWeeklyReportOptions {
   showSpanItems: boolean;
   includeDigestInImage: boolean;
   projectFilterName?: string | null;
+  polishedReport?: WeeklyPolishedReport | null;
 }
 
 const THAI_DAYS_FULL = [
@@ -209,8 +215,22 @@ function prioritizeCompactItems(items: CalendarWorkItem[]): {
 }
 
 export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions): Promise<void> {
-  const { data, hiddenIds, compactMode, showSpanItems, includeDigestInImage, projectFilterName } =
-    options;
+  const {
+    data,
+    hiddenIds,
+    compactMode,
+    showSpanItems,
+    includeDigestInImage,
+    projectFilterName,
+    polishedReport,
+  } = options;
+  const isPolished = Boolean(polishedReport);
+  const polishedByDate = new Map<string, PolishedBullet[]>();
+  if (polishedReport) {
+    for (const d of polishedReport.days || []) {
+      polishedByDate.set(d.date, d.bullets || []);
+    }
+  }
 
   if (document.fonts && document.fonts.ready) {
     await document.fonts.ready.catch(() => {});
@@ -293,7 +313,8 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
   const ITEM_TEXT_MAX_W = RIGHT_COL_W - 36;
 
   interface MeasuredItem {
-    item: CalendarWorkItem;
+    item: CalendarWorkItem | null;
+    polishedColor?: string;
     badgeText: string;
     badgeW: number;
     catText: string;
@@ -303,32 +324,51 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
   }
 
   const measuredDays = preparedDays.map((day) => {
-    const measuredItems: MeasuredItem[] = day.shownItems.map((item) => {
-      const badgeText = item.project_name || 'ไม่ระบุโปรเจกต์';
-      mctx.font = `600 12px ${FONT_FAMILY}`;
-      const badgeW = Math.min(200, Math.ceil(mctx.measureText(badgeText).width) + 20);
-      const catText = item.category_name || item.category || '';
-      const catW = catText ? Math.ceil(mctx.measureText(catText).width) + 16 : 0;
+    const measuredItems: MeasuredItem[] = isPolished
+      ? (polishedByDate.get(day.date) || []).map((b) => {
+          const badgeText = b.project_name || 'งานทั่วไป';
+          mctx.font = `600 12px ${FONT_FAMILY}`;
+          const badgeW = Math.min(200, Math.ceil(mctx.measureText(badgeText).width) + 20);
+          mctx.font = `500 16px ${FONT_FAMILY}`;
+          const titleLines = wrapTextLines(mctx, b.text, ITEM_TEXT_MAX_W, 3);
+          const height = 26 + Math.max(1, titleLines.length) * 23 + 10;
+          return {
+            item: null,
+            polishedColor: b.project_color || '#475569',
+            badgeText,
+            badgeW,
+            catText: '',
+            catW: 0,
+            titleLines,
+            height,
+          };
+        })
+      : day.shownItems.map((item) => {
+          const badgeText = item.project_name || 'ไม่ระบุโปรเจกต์';
+          mctx.font = `600 12px ${FONT_FAMILY}`;
+          const badgeW = Math.min(200, Math.ceil(mctx.measureText(badgeText).width) + 20);
+          const catText = item.category_name || item.category || '';
+          const catW = catText ? Math.ceil(mctx.measureText(catText).width) + 16 : 0;
 
-      mctx.font = `500 16px ${FONT_FAMILY}`;
-      const titlePrefix = item.is_pinned ? '★ ' : '';
-      const titleLines = wrapTextLines(mctx, `${titlePrefix}${item.title}`, ITEM_TEXT_MAX_W, 3);
-      const height = 26 + Math.max(1, titleLines.length) * 23 + 10;
+          mctx.font = `500 16px ${FONT_FAMILY}`;
+          const titlePrefix = item.is_pinned ? '★ ' : '';
+          const titleLines = wrapTextLines(mctx, `${titlePrefix}${item.title}`, ITEM_TEXT_MAX_W, 3);
+          const height = 26 + Math.max(1, titleLines.length) * 23 + 10;
 
-      return {
-        item,
-        badgeText,
-        badgeW,
-        catText,
-        catW,
-        titleLines,
-        height,
-      };
-    });
+          return {
+            item,
+            badgeText,
+            badgeW,
+            catText,
+            catW,
+            titleLines,
+            height,
+          };
+        });
 
     const hasItems = measuredItems.length > 0;
-    const hasSpans = day.spanVisible.length > 0;
-    const hasCollapsed = day.collapsedCount > 0;
+    const hasSpans = !isPolished && day.spanVisible.length > 0;
+    const hasCollapsed = !isPolished && day.collapsedCount > 0;
 
     let rightHeight = 0;
     if (!hasItems && !hasSpans) {
@@ -346,6 +386,17 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
       cardHeight,
     };
   });
+
+  // Pre-measure polished overall_note section
+  let overallNoteLines: string[] = [];
+  let overallNoteHeight = 0;
+  if (isPolished && polishedReport?.overall_note?.trim()) {
+    mctx.font = `500 15px ${FONT_FAMILY}`;
+    overallNoteLines = wrapParagraphs(mctx, polishedReport.overall_note, CONTENT_W - 44, 6);
+    if (overallNoteLines.length > 0) {
+      overallNoteHeight = 48 + overallNoteLines.length * 23 + 18;
+    }
+  }
 
   // Pre-measure optional AI Digest section
   let digestLines: string[] = [];
@@ -368,6 +419,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     HEADER_H +
     (PROJECT_SEC_H > 0 ? PROJECT_SEC_H + 16 : 0) +
     DAYS_TOTAL_H +
+    (overallNoteHeight > 0 ? overallNoteHeight + 16 : 0) +
     (digestHeight > 0 ? digestHeight + 18 : 0) +
     FOOTER_H +
     24;
@@ -409,14 +461,24 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
   ctx.font = `500 16px ${FONT_FAMILY}`;
   ctx.fillText(`ช่วงวันที่ ${rangeText}${filterSuffix}`, PAD_X, 90);
 
-  // Mode tag
-  const subInfoParts = [
-    data.include_sunday ? 'จันทร์–อาทิตย์' : 'จันทร์–เสาร์',
-    compactMode ? 'โหมดกระชับ' : 'แสดงครบทุกรายการ',
-  ];
-  ctx.fillStyle = '#64748B';
-  ctx.font = `400 13px ${FONT_FAMILY}`;
-  ctx.fillText(subInfoParts.join('  •  '), PAD_X, 118);
+  // Mode tag or AI headline
+  if (isPolished && polishedReport?.headline) {
+    ctx.fillStyle = '#4338CA';
+    ctx.font = `600 13.5px ${FONT_FAMILY}`;
+    const clippedHeadline =
+      polishedReport.headline.length > 78
+        ? `${polishedReport.headline.slice(0, 77)}…`
+        : polishedReport.headline;
+    ctx.fillText(`✨ ${clippedHeadline}`, PAD_X, 118);
+  } else {
+    const subInfoParts = [
+      data.include_sunday ? 'จันทร์–อาทิตย์' : 'จันทร์–เสาร์',
+      isPolished ? 'ฉบับสรุปด้วย AI' : compactMode ? 'โหมดกระชับ' : 'แสดงครบทุกรายการ',
+    ];
+    ctx.fillStyle = '#64748B';
+    ctx.font = `400 13px ${FONT_FAMILY}`;
+    ctx.fillText(subInfoParts.join('  •  '), PAD_X, 118);
+  }
 
   // 3 KPI Pills on the right of Header
   const kpiCards = [
@@ -539,8 +601,9 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     ctx.font = `500 14px ${FONT_FAMILY}`;
     ctx.fillText(dayDateShort, leftX, curY + 54);
 
-    if (day.exactVisible.length > 0) {
-      const cntLabel = `${day.exactVisible.length} รายการ`;
+    const badgeCount = isPolished ? day.measuredItems.length : day.exactVisible.length;
+    if (badgeCount > 0) {
+      const cntLabel = isPolished ? `${badgeCount} ประเด็น` : `${badgeCount} รายการ`;
       ctx.font = `600 12px ${FONT_FAMILY}`;
       const cntW = Math.ceil(ctx.measureText(cntLabel).width) + 16;
       roundRectPath(ctx, leftX, curY + 64, cntW, 22, 11);
@@ -574,7 +637,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
         let tagX = rightX + 12;
         const tagY = itemY + 8;
         roundRectPath(ctx, tagX, tagY, m.badgeW, 20, 6);
-        ctx.fillStyle = m.item.project_color || '#475569';
+        ctx.fillStyle = m.item?.project_color || m.polishedColor || '#475569';
         ctx.fill();
 
         ctx.fillStyle = '#FFFFFF';
@@ -584,37 +647,39 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
         ctx.fillText(clippedBadge, tagX + 10, tagY + 14);
         tagX += m.badgeW + 8;
 
-        // Category pill
-        if (m.catText) {
-          roundRectPath(ctx, tagX, tagY, m.catW, 20, 6);
-          ctx.fillStyle = '#E2E8F0';
-          ctx.fill();
-          ctx.fillStyle = '#334155';
-          ctx.font = `500 11.5px ${FONT_FAMILY}`;
-          ctx.fillText(m.catText, tagX + 8, tagY + 14);
-          tagX += m.catW + 8;
-        }
+        if (m.item) {
+          // Category pill
+          if (m.catText) {
+            roundRectPath(ctx, tagX, tagY, m.catW, 20, 6);
+            ctx.fillStyle = '#E2E8F0';
+            ctx.fill();
+            ctx.fillStyle = '#334155';
+            ctx.font = `500 11.5px ${FONT_FAMILY}`;
+            ctx.fillText(m.catText, tagX + 8, tagY + 14);
+            tagX += m.catW + 8;
+          }
 
-        // Source pill (Manual vs Git)
-        const srcLabel = m.item.source_type === 'git' ? 'Git' : 'Manual';
-        ctx.font = `500 11px ${FONT_FAMILY}`;
-        const srcW = Math.ceil(ctx.measureText(srcLabel).width) + 14;
-        roundRectPath(ctx, tagX, tagY, srcW, 20, 6);
-        ctx.fillStyle = m.item.source_type === 'git' ? '#ECFDF5' : '#EFF6FF';
-        ctx.fill();
-        ctx.fillStyle = m.item.source_type === 'git' ? '#047857' : '#1D4ED8';
-        ctx.fillText(srcLabel, tagX + 7, tagY + 14);
-        tagX += srcW + 8;
-
-        // Blocker badge if blocked
-        if (m.item.status === 'blocker') {
-          const blkText = 'ติดปัญหา';
-          const blkW = Math.ceil(ctx.measureText(blkText).width) + 14;
-          roundRectPath(ctx, tagX, tagY, blkW, 20, 6);
-          ctx.fillStyle = '#FFE4E6';
+          // Source pill (Manual vs Git)
+          const srcLabel = m.item.source_type === 'git' ? 'Git' : 'Manual';
+          ctx.font = `500 11px ${FONT_FAMILY}`;
+          const srcW = Math.ceil(ctx.measureText(srcLabel).width) + 14;
+          roundRectPath(ctx, tagX, tagY, srcW, 20, 6);
+          ctx.fillStyle = m.item.source_type === 'git' ? '#ECFDF5' : '#EFF6FF';
           ctx.fill();
-          ctx.fillStyle = '#BE123C';
-          ctx.fillText(blkText, tagX + 7, tagY + 14);
+          ctx.fillStyle = m.item.source_type === 'git' ? '#047857' : '#1D4ED8';
+          ctx.fillText(srcLabel, tagX + 7, tagY + 14);
+          tagX += srcW + 8;
+
+          // Blocker badge if blocked
+          if (m.item.status === 'blocker') {
+            const blkText = 'ติดปัญหา';
+            const blkW = Math.ceil(ctx.measureText(blkText).width) + 14;
+            roundRectPath(ctx, tagX, tagY, blkW, 20, 6);
+            ctx.fillStyle = '#FFE4E6';
+            ctx.fill();
+            ctx.fillStyle = '#BE123C';
+            ctx.fillText(blkText, tagX + 7, tagY + 14);
+          }
         }
 
         // Title lines
@@ -630,7 +695,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
       }
 
       // Collapsed count note in compact mode
-      if (day.collapsedCount > 0) {
+      if (!isPolished && day.collapsedCount > 0) {
         const projHint =
           day.collapsedProjects.length > 0
             ? ` (${day.collapsedProjects.slice(0, 3).join(', ')})`
@@ -642,7 +707,7 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
       }
 
       // Ongoing span items note
-      if (day.spanVisible.length > 0) {
+      if (!isPolished && day.spanVisible.length > 0) {
         const spanSummary = day.spanVisible
           .slice(0, 2)
           .map((s) => `${s.project_name || 'งาน'}: ${s.title}`)
@@ -657,6 +722,30 @@ export async function exportWeeklyReportPng(options: ExportWeeklyReportOptions):
     }
 
     curY += day.cardHeight + 12;
+  }
+
+  // Polished Overall Note Card
+  if (overallNoteHeight > 0 && overallNoteLines.length > 0) {
+    curY += 4;
+    roundRectPath(ctx, PAD_X, curY, CONTENT_W, overallNoteHeight, 14);
+    ctx.fillStyle = '#F0F9FF';
+    ctx.fill();
+    ctx.strokeStyle = '#BAE6FD';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#0369A1';
+    ctx.font = `700 14.5px ${FONT_FAMILY}`;
+    ctx.fillText('สรุปภาพรวมประจำสัปดาห์', PAD_X + 22, curY + 30);
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `500 15px ${FONT_FAMILY}`;
+    let ny = curY + 56;
+    for (const line of overallNoteLines) {
+      ctx.fillText(line, PAD_X + 22, ny);
+      ny += 23;
+    }
+    curY += overallNoteHeight + 12;
   }
 
   // Optional AI Weekly Digest Footer Card

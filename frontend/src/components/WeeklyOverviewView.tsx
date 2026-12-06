@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarRange,
   Check,
@@ -15,23 +15,37 @@ import {
   Loader2,
   PenLine,
   Pin,
+  Plus,
   RotateCcw,
+  Save,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
+  Wand2,
 } from 'lucide-react';
-import type { CalendarWorkItem, WeeklyOverviewResponse } from '../types';
+import { api } from '../api/client';
+import type {
+  CalendarWorkItem,
+  PolishedDay,
+  WeeklyOverviewResponse,
+  WeeklyPolishedReport,
+} from '../types';
 import { exportWeeklyReportPng } from '../utils/exportWeeklyReportPng';
 
 interface WeeklyOverviewViewProps {
   data: WeeklyOverviewResponse | null;
   loading: boolean;
+  error?: string | null;
   weekStart: string;
   includeSunday: boolean;
   autoSpan: boolean;
+  projectId?: number | null;
   projectFilterName?: string | null;
   onChangeWeekStart: (nextWeekStart: string) => void;
   onToggleIncludeSunday: (enabled: boolean) => void;
   onToggleAutoSpan: (enabled: boolean) => void;
+  onRetry?: () => void;
+  onPolishedReportChange?: (report: WeeklyPolishedReport | null) => void;
 }
 
 const THAI_DAYS_FULL = [
@@ -86,6 +100,12 @@ export function getMondayOfWeekIso(dateIso?: string | null): string {
 function shiftWeekIso(mondayIso: string, deltaWeeks: number): string {
   const d = parseIso(mondayIso);
   d.setDate(d.getDate() + deltaWeeks * 7);
+  return formatIso(d);
+}
+
+function shiftDaysIso(dateIso: string, deltaDays: number): string {
+  const d = parseIso(dateIso);
+  d.setDate(d.getDate() + deltaDays);
   return formatIso(d);
 }
 
@@ -145,13 +165,17 @@ function todayIso(): string {
 export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
   data,
   loading,
+  error,
   weekStart,
   includeSunday,
   autoSpan,
+  projectId,
   projectFilterName,
   onChangeWeekStart,
   onToggleIncludeSunday,
   onToggleAutoSpan,
+  onRetry,
+  onPolishedReportChange,
 }) => {
   const [compactMode, setCompactMode] = useState(false);
   const [curateMode, setCurateMode] = useState(false);
@@ -161,6 +185,35 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const [copiedDigest, setCopiedDigest] = useState(false);
+
+  // AI Polish state
+  const [viewMode, setViewMode] = useState<'raw' | 'polished'>('raw');
+  const [polishing, setPolishing] = useState(false);
+  const [polishError, setPolishError] = useState('');
+  const [editingPolished, setEditingPolished] = useState(false);
+  const [draftHeadline, setDraftHeadline] = useState('');
+  const [draftOverallNote, setDraftOverallNote] = useState('');
+  const [draftDays, setDraftDays] = useState<PolishedDay[]>([]);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const polishedReport = data?.polished_report || null;
+
+  // Sync viewMode when switching weeks or loading saved report from DB
+  useEffect(() => {
+    setPolishError('');
+    setEditingPolished(false);
+    if (data?.polished_report) {
+      setViewMode('polished');
+    } else {
+      setViewMode('raw');
+    }
+  }, [data?.week_start, data?.include_sunday, projectId, data?.polished_report?.id]);
+
+  // Reset hidden items when week changes
+  useEffect(() => {
+    setHiddenIds(new Set());
+  }, [weekStart, includeSunday, projectId]);
 
   const today = todayIso();
 
@@ -175,7 +228,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
   const resetHiddenItems = () => setHiddenIds(new Set());
 
-  const { visibleStats, byProjectVisible, dayRows } = useMemo(() => {
+  const { visibleStats, byProjectVisible, dayRows, currentSelectedIdsKey } = useMemo(() => {
     if (!data) {
       return {
         visibleStats: { total: 0, activeDays: 0, projects: 0, hiddenCount: 0 },
@@ -190,6 +243,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
           collapsedProjects: string[];
           spanVisible: CalendarWorkItem[];
         }>,
+        currentSelectedIdsKey: '',
       };
     }
 
@@ -245,6 +299,11 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
         pct: total > 0 ? Math.round((p.count / total) * 100) : 0,
       }));
 
+    const currentSelectedIdsKey = visibleAll
+      .map((it) => it.id)
+      .sort((a, b) => a - b)
+      .join(',');
+
     return {
       visibleStats: {
         total,
@@ -254,8 +313,115 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
       },
       byProjectVisible: byProject,
       dayRows: rows,
+      currentSelectedIdsKey,
     };
   }, [data, hiddenIds, compactMode, curateMode, autoSpan]);
+
+  const isPolishedStale = useMemo(() => {
+    if (!polishedReport) return false;
+    const savedKey = [...(polishedReport.selected_ids || [])].sort((a, b) => a - b).join(',');
+    return savedKey !== currentSelectedIdsKey;
+  }, [polishedReport, currentSelectedIdsKey]);
+
+  const handlePolishWithAi = async (force = false) => {
+    if (!data) return;
+    setPolishError('');
+    setPolishing(true);
+    try {
+      const res = await api.polishWeeklyOverview({
+        week_start: data.week_start,
+        include_sunday: includeSunday,
+        project_id: projectId ?? null,
+        hidden_ids: Array.from(hiddenIds),
+        force,
+      });
+      onPolishedReportChange?.(res.report);
+      setViewMode('polished');
+      setCurateMode(false);
+      setEditingPolished(false);
+    } catch (err) {
+      setPolishError(err instanceof Error ? err.message : 'AI เกลาข้อความไม่สำเร็จ');
+    } finally {
+      setPolishing(false);
+    }
+  };
+
+  const startEditingPolished = () => {
+    if (!polishedReport) return;
+    setDraftHeadline(polishedReport.headline || '');
+    setDraftOverallNote(polishedReport.overall_note || '');
+    setDraftDays(
+      polishedReport.days.map((d) => ({
+        date: d.date,
+        bullets: d.bullets.map((b) => ({ ...b })),
+      }))
+    );
+    setEditingPolished(true);
+  };
+
+  const handleSavePolishedEdits = async () => {
+    if (!data || !polishedReport) return;
+    setSavingDraft(true);
+    setPolishError('');
+    try {
+      const res = await api.updateWeeklyPolishedReport({
+        week_start: data.week_start,
+        include_sunday: includeSunday,
+        project_id: projectId ?? null,
+        headline: draftHeadline,
+        days: draftDays,
+        overall_note: draftOverallNote,
+      });
+      onPolishedReportChange?.(res.report);
+      setEditingPolished(false);
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2500);
+    } catch (err) {
+      setPolishError(err instanceof Error ? err.message : 'บันทึกข้อความไม่สำเร็จ');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const updateDraftBulletText = (dateIso: string, idx: number, nextText: string) => {
+    setDraftDays((prev) =>
+      prev.map((d) =>
+        d.date === dateIso
+          ? {
+              ...d,
+              bullets: d.bullets.map((b, i) => (i === idx ? { ...b, text: nextText } : b)),
+            }
+          : d
+      )
+    );
+  };
+
+  const removeDraftBullet = (dateIso: string, idx: number) => {
+    setDraftDays((prev) =>
+      prev.map((d) =>
+        d.date === dateIso
+          ? { ...d, bullets: d.bullets.filter((_, i) => i !== idx) }
+          : d
+      )
+    );
+  };
+
+  const addDraftBullet = (dateIso: string) => {
+    const defaultProj = byProjectVisible[0] || { name: 'งานทั่วไป', color: '#475569' };
+    setDraftDays((prev) =>
+      prev.map((d) =>
+        d.date === dateIso
+          ? {
+              ...d,
+              bullets: [
+                ...d.bullets,
+                { project_name: defaultProj.name, project_color: defaultProj.color, text: '' },
+              ],
+            }
+          : d
+      )
+    );
+  };
 
   const handleExportPng = async () => {
     if (!data) return;
@@ -269,6 +435,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
         showSpanItems: autoSpan,
         includeDigestInImage,
         projectFilterName,
+        polishedReport: viewMode === 'polished' ? polishedReport : null,
       });
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'ส่งออกรูปภาพไม่สำเร็จ');
@@ -301,7 +468,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
   const rangeLabel = data
     ? formatThaiRangeLabel(data.week_start, data.week_end)
-    : formatThaiRangeLabel(weekStart, shiftWeekIso(weekStart, 0));
+    : formatThaiRangeLabel(weekStart, shiftDaysIso(weekStart, includeSunday ? 6 : 5));
 
   const hasDigest = Boolean(data?.weekly_digest?.summary_text);
 
@@ -430,6 +597,25 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
           {/* Primary Saturday Report Actions */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={loading || !data || polishing || visibleStats.total === 0}
+              onClick={() => handlePolishWithAi(Boolean(polishedReport))}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition"
+              title="ส่งรายการที่เลือกให้ AI สรุป/เกลาเป็นภาษาแบบรายงานผู้บริหาร (บันทึกลงฐานข้อมูล)"
+            >
+              {polishing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="w-3.5 h-3.5" />
+              )}
+              {polishing
+                ? 'AI กำลังเกลา...'
+                : polishedReport
+                ? 'เกลาใหม่ด้วย AI'
+                : 'เกลาข้อความด้วย AI'}
+            </button>
+
             {hasDigest && (
               <button
                 type="button"
@@ -450,7 +636,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
 
             <button
               type="button"
-              disabled={loading || !data || exporting}
+              disabled={loading || !data || exporting || editingPolished}
               onClick={handleExportPng}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold shadow-sm transition"
             >
@@ -459,10 +645,114 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              {exporting ? 'กำลังสร้างรูป...' : 'บันทึกรูปภาพ (PNG)'}
+              {exporting
+                ? 'กำลังสร้างรูป...'
+                : viewMode === 'polished' && polishedReport
+                ? 'บันทึกรูป (ฉบับ AI)'
+                : 'บันทึกรูปภาพ (PNG)'}
             </button>
           </div>
         </div>
+
+        {/* Mode Switcher: Raw Items vs AI Polished Report */}
+        {polishedReport && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('polished');
+                  setCurateMode(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                  viewMode === 'polished'
+                    ? 'bg-violet-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                ฉบับ AI เกลาแล้ว (บันทึกแล้ว)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('raw');
+                  setEditingPolished(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                  viewMode === 'raw'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                รายการดิบ ({visibleStats.total})
+              </button>
+            </div>
+
+            {viewMode === 'polished' && (
+              <div className="flex items-center gap-2">
+                {savedNotice && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
+                    <Check className="w-3.5 h-3.5" /> บันทึกแล้ว
+                  </span>
+                )}
+                {!editingPolished ? (
+                  <button
+                    type="button"
+                    onClick={startEditingPolished}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                  >
+                    <PenLine className="w-3.5 h-3.5" /> แก้ไขข้อความ
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={savingDraft}
+                      onClick={() => setEditingPolished(false)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600"
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingDraft}
+                      onClick={handleSavePolishedEdits}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                    >
+                      {savingDraft ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      บันทึกการแก้ไข
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {polishedReport && isPolishedStale && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            <span>รายการงานที่เลือกมีการเปลี่ยนแปลงหลังจากเกลาครั้งล่าสุด</span>
+            <button
+              type="button"
+              disabled={polishing}
+              onClick={() => handlePolishWithAi(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+            >
+              <Wand2 className="w-3 h-3" /> เกลาใหม่ตอนนี้
+            </button>
+          </div>
+        )}
+
+        {polishError && (
+          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+            {polishError}
+          </div>
+        )}
 
         {hasDigest && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
@@ -530,6 +820,19 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
           <div className="py-12 flex items-center justify-center gap-2 text-slate-400 text-sm">
             <Loader2 className="w-4 h-4 animate-spin" /> กำลังโหลดภาพรวมรายสัปดาห์...
           </div>
+        ) : error ? (
+          <div className="py-8 px-4 flex flex-col items-center justify-center gap-3 text-center">
+            <p className="text-sm text-rose-600 font-medium">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> ลองโหลดใหม่
+              </button>
+            )}
+          </div>
         ) : (
           <>
             {/* Compact KPI Strip */}
@@ -589,7 +892,164 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
               </div>
             )}
 
+            {/* Polished Headline Banner (AI Mode) */}
+            {viewMode === 'polished' && polishedReport && (polishedReport.headline || editingPolished) && (
+              <div className="bg-violet-50/80 border border-violet-200 rounded-xl px-4 py-3">
+                <div className="text-[11px] font-semibold text-violet-700 mb-1 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  หัวข้อสรุปประจำสัปดาห์ (แสดงบนหัวรูป PNG)
+                </div>
+                {editingPolished ? (
+                  <input
+                    type="text"
+                    value={draftHeadline}
+                    onChange={(e) => setDraftHeadline(e.target.value)}
+                    placeholder="สรุปหัวใจสำคัญของสัปดาห์นี้สั้นๆ 1 บรรทัด..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-violet-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-400"
+                  />
+                ) : (
+                  <p className="text-sm font-semibold text-violet-950">{polishedReport.headline}</p>
+                )}
+              </div>
+            )}
+
             {/* Vertical Day-by-Day Timeline */}
+            {viewMode === 'polished' && polishedReport ? (
+              <div className="space-y-2.5">
+                {(editingPolished ? draftDays : polishedReport.days).map((pDay) => {
+                  const dt = parseIso(pDay.date);
+                  const dayName = THAI_DAYS_FULL[dt.getDay()];
+                  const dateShort = formatThaiShortDate(pDay.date);
+                  const isToday = pDay.date === today;
+                  const hasAnyWork = pDay.bullets.length > 0;
+
+                  return (
+                    <div
+                      key={pDay.date}
+                      className={`rounded-xl border transition overflow-hidden ${
+                        isToday
+                          ? 'bg-white border-violet-300 ring-1 ring-violet-100'
+                          : hasAnyWork
+                          ? 'bg-white border-slate-200'
+                          : 'bg-slate-50/70 border-slate-200/80'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row">
+                        <div
+                          className={`sm:w-40 shrink-0 px-3.5 py-2.5 sm:py-3.5 border-b sm:border-b-0 sm:border-r border-slate-100 flex sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-1 ${
+                            hasAnyWork
+                              ? 'border-l-4 border-l-violet-500'
+                              : 'border-l-4 border-l-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 sm:flex-col sm:items-start sm:gap-0.5">
+                            <span
+                              className={`text-sm font-bold ${
+                                isToday
+                                  ? 'text-violet-700'
+                                  : hasAnyWork
+                                  ? 'text-slate-900'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {dayName}
+                              {isToday && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-semibold">
+                                  วันนี้
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-xs text-slate-500">{dateShort}</span>
+                          </div>
+                          {pDay.bullets.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 text-[11px] font-semibold">
+                              {pDay.bullets.length} ประเด็น
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex-1 p-3 sm:p-3.5 space-y-2">
+                          {!hasAnyWork && !editingPolished ? (
+                            <p className="text-xs text-slate-400 py-1">
+                              — ไม่มีรายการบันทึกงานในวันนี้ —
+                            </p>
+                          ) : (
+                            <>
+                              {pDay.bullets.map((b, idx) => (
+                                <div
+                                  key={`${pDay.date}-${idx}`}
+                                  className="rounded-lg px-3 py-2 bg-slate-50/90 border border-slate-100 space-y-1.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span
+                                      className="px-2 py-0.5 rounded text-[11px] font-semibold text-white"
+                                      style={{ backgroundColor: b.project_color || '#475569' }}
+                                    >
+                                      {b.project_name || 'งานทั่วไป'}
+                                    </span>
+                                    {editingPolished && (
+                                      <button
+                                        type="button"
+                                        onClick={() => removeDraftBullet(pDay.date, idx)}
+                                        className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                        title="ลบข้อย่อยนี้"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  {editingPolished ? (
+                                    <input
+                                      type="text"
+                                      value={b.text}
+                                      onChange={(e) =>
+                                        updateDraftBulletText(pDay.date, idx, e.target.value)
+                                      }
+                                      className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-400"
+                                    />
+                                  ) : (
+                                    <p className="text-xs sm:text-sm font-medium text-slate-900 leading-snug">
+                                      {b.text}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                              {editingPolished && (
+                                <button
+                                  type="button"
+                                  onClick={() => addDraftBullet(pDay.date)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-slate-300 text-xs text-slate-500 hover:text-violet-700 hover:border-violet-300"
+                                >
+                                  <Plus className="w-3.5 h-3.5" /> เพิ่มประเด็นวันนี้
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {(polishedReport.overall_note || editingPolished) && (
+                  <div className="bg-sky-50/80 border border-sky-200 rounded-xl px-4 py-3 space-y-1.5">
+                    <div className="text-xs font-bold text-sky-900">สรุปภาพรวมประจำสัปดาห์</div>
+                    {editingPolished ? (
+                      <textarea
+                        rows={2}
+                        value={draftOverallNote}
+                        onChange={(e) => setDraftOverallNote(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-sky-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-400"
+                      />
+                    ) : (
+                      <p className="text-xs sm:text-sm text-slate-800 leading-relaxed">
+                        {polishedReport.overall_note}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
             <div className="space-y-2.5">
               {dayRows.map((day) => {
                 const dt = parseIso(day.date);
@@ -766,6 +1226,7 @@ export const WeeklyOverviewView: React.FC<WeeklyOverviewViewProps> = ({
                 );
               })}
             </div>
+            )}
           </>
         )}
       </div>

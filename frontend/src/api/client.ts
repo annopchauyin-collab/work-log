@@ -15,6 +15,8 @@ import type {
   WorkItem,
   WorkItemFilters,
   WeeklyOverviewResponse,
+  WeeklyPolishedReport,
+  PolishedDay,
   WorkCalendarResponse,
 } from '../types';
 
@@ -327,6 +329,42 @@ export const api = {
     if (params.max_span_days) sp.set('max_span_days', String(params.max_span_days));
     const qs = sp.toString();
     return request<WeeklyOverviewResponse>(`/api/analytics/weekly${qs ? `?${qs}` : ''}`);
+  },
+  polishWeeklyOverview: (payload: {
+    week_start: string;
+    include_sunday: boolean;
+    project_id?: number | null;
+    hidden_ids: number[];
+    force?: boolean;
+  }) =>
+    request<{ report: WeeklyPolishedReport; cached: boolean }>('/api/analytics/weekly/polish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateWeeklyPolishedReport: (payload: {
+    week_start: string;
+    include_sunday: boolean;
+    project_id?: number | null;
+    headline: string;
+    days: PolishedDay[];
+    overall_note: string;
+  }) =>
+    request<{ report: WeeklyPolishedReport }>('/api/analytics/weekly/polish', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteWeeklyPolishedReport: (params: {
+    week_start: string;
+    include_sunday: boolean;
+    project_id?: number | null;
+  }) => {
+    const sp = new URLSearchParams();
+    sp.set('week_start', params.week_start);
+    sp.set('include_sunday', String(params.include_sunday));
+    if (params.project_id) sp.set('project_id', String(params.project_id));
+    return request<{ deleted: boolean }>(`/api/analytics/weekly/polish?${sp.toString()}`, {
+      method: 'DELETE',
+    });
   },
 
   // Notifications & FCM
