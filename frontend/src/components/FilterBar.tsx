@@ -59,27 +59,27 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 lg:col-span-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 min-w-0 sm:col-span-2 lg:col-span-4">
           <input
             type="date"
             value={filters.start_date}
             onChange={(e) => set('start_date', e.target.value)}
-            className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
-          <span className="text-slate-400 text-xs text-center">ถึง</span>
+          <span className="text-slate-400 text-xs text-center shrink-0">ถึง</span>
           <input
             type="date"
             value={filters.end_date}
             onChange={(e) => set('end_date', e.target.value)}
-            className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
         </div>
 
         <select
           value={filters.project_id}
           onChange={(e) => set('project_id', e.target.value)}
-          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="w-full min-w-0 lg:col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="">ทุกโปรเจกต์</option>
           {projects.map((p) => (
@@ -92,7 +92,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <select
           value={filters.category_id}
           onChange={(e) => set('category_id', e.target.value)}
-          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="w-full min-w-0 lg:col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="">ทุกหัวข้องาน</option>
           {categories.map((c) => (
@@ -105,7 +105,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <select
           value={filters.source_type}
           onChange={(e) => set('source_type', e.target.value)}
-          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="w-full min-w-0 lg:col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="">ทุกแหล่งที่มา</option>
           <option value="git">Git Commit</option>
@@ -115,7 +115,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <select
           value={filters.status}
           onChange={(e) => set('status', e.target.value)}
-          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="w-full min-w-0 lg:col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="">ทุกสถานะ</option>
           <option value="done">เสร็จสิ้น (Done)</option>

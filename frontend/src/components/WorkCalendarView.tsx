@@ -321,13 +321,13 @@ export const WorkCalendarView: React.FC<WorkCalendarViewProps> = ({
 
                       <div className="shrink-0">
                         {editingStartId === item.id ? (
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1 min-w-0 max-w-full">
                             <input
                               type="date"
                               max={item.work_date}
                               value={draftStartDate}
                               onChange={(e) => setDraftStartDate(e.target.value)}
-                              className="rounded border border-slate-300 px-2 py-1 text-xs"
+                              className="min-w-0 max-w-[140px] rounded border border-slate-300 px-2 py-1 text-xs"
                             />
                             <button
                               type="button"
