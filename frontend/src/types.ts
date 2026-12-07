@@ -28,6 +28,7 @@ export interface GitRepository {
   repo_url: string;
   branch: string;
   auth_type: 'none' | 'token' | 'ssh';
+  auth_username?: string | null;
   has_token: boolean;
   author_emails: string;
   local_cache_path: string | null;

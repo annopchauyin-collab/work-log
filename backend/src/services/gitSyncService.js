@@ -25,29 +25,83 @@ function runGit(args, { envExtra = {}, timeoutMs = 120000 } = {}) {
   });
 }
 
+function hasExplicitSshUser(repoUrl) {
+  const u = String(repoUrl || '').trim();
+  if (/^ssh:\/\/[^/@]+@/i.test(u)) return true;
+  if (/^[^/:\s]+@[^/:\s]+:/.test(u)) return true;
+  return false;
+}
+
+function buildSafeSshCommand({ username = null, allowPassword = false } = {}) {
+  const parts = ['ssh', '-o', 'StrictHostKeyChecking=accept-new'];
+  if (allowPassword) {
+    parts.push('-o', 'BatchMode=no');
+    parts.push('-o', 'NumberOfPasswordPrompts=1');
+    parts.push('-o', 'PreferredAuthentications=password,keyboard-interactive,publickey');
+  } else {
+    parts.push('-o', 'BatchMode=yes');
+  }
+  const cleanUser = String(username || '').trim();
+  if (cleanUser && /^[a-zA-Z0-9._@-]+$/.test(cleanUser)) {
+    parts.push('-l', cleanUser);
+  }
+  return parts.join(' ');
+}
+
 async function withGitAuth(repo, fn) {
-  let token = null;
+  let secret = null;
   let askPassPath = null;
   try {
     const envExtra = {};
+    const authUsername = String(repo.auth_username || '').trim();
+
     if (repo.auth_type === 'token' && repo.encrypted_token) {
-      token = decryptSecret(repo.encrypted_token);
+      secret = decryptSecret(repo.encrypted_token);
       const tmpName = `worklog-askpass-${crypto.randomBytes(8).toString('hex')}.sh`;
       askPassPath = path.join(os.tmpdir(), tmpName);
-      // GIT_ASKPASS script reads token from env var so it is never written directly into the script or CLI args
+      // GIT_ASKPASS script reads username & token/password from env vars so secrets are never written to disk or CLI args
       const script = [
         '#!/bin/sh',
         'case "$1" in',
-        '  *Username*|*username*) echo "oauth2" ;;',
+        '  *Username*|*username*) printf "%s\\n" "$WORKLOG_GIT_USERNAME" ;;',
         '  *) printf "%s\\n" "$WORKLOG_GIT_TOKEN" ;;',
         'esac',
         '',
       ].join('\n');
       fs.writeFileSync(askPassPath, script, { mode: 0o700 });
       envExtra.GIT_ASKPASS = askPassPath;
-      envExtra.WORKLOG_GIT_TOKEN = token;
+      envExtra.WORKLOG_GIT_USERNAME = authUsername || 'oauth2';
+      envExtra.WORKLOG_GIT_TOKEN = secret;
+    } else if (repo.auth_type === 'ssh') {
+      const sshUserOpt = !hasExplicitSshUser(repo.repo_url) ? authUsername : null;
+      if (repo.encrypted_token) {
+        secret = decryptSecret(repo.encrypted_token);
+        const tmpName = `worklog-ssh-askpass-${crypto.randomBytes(8).toString('hex')}.sh`;
+        askPassPath = path.join(os.tmpdir(), tmpName);
+        // SSH_ASKPASS + SSH_ASKPASS_REQUIRE=force lets OpenSSH 8.4+ authenticate with password non-interactively
+        const script = [
+          '#!/bin/sh',
+          'printf "%s\\n" "$WORKLOG_GIT_TOKEN"',
+          '',
+        ].join('\n');
+        fs.writeFileSync(askPassPath, script, { mode: 0o700 });
+        envExtra.SSH_ASKPASS = askPassPath;
+        envExtra.SSH_ASKPASS_REQUIRE = 'force';
+        envExtra.DISPLAY = process.env.DISPLAY || ':0';
+        envExtra.WORKLOG_GIT_TOKEN = secret;
+        envExtra.GIT_SSH_COMMAND = buildSafeSshCommand({
+          username: sshUserOpt,
+          allowPassword: true,
+        });
+      } else {
+        envExtra.GIT_SSH_COMMAND = buildSafeSshCommand({
+          username: sshUserOpt,
+          allowPassword: false,
+        });
+      }
     }
-    return await fn(envExtra, token ? [token] : []);
+
+    return await fn(envExtra, secret ? [secret] : []);
   } finally {
     if (askPassPath && fs.existsSync(askPassPath)) {
       try {

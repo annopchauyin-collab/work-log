@@ -50,6 +50,7 @@ export function initDatabase(dbPath) {
       repo_url TEXT NOT NULL,
       branch TEXT NOT NULL DEFAULT 'main',
       auth_type TEXT NOT NULL DEFAULT 'none' CHECK (auth_type IN ('none', 'token', 'ssh')),
+      auth_username TEXT,
       encrypted_token TEXT,
       author_emails TEXT NOT NULL,
       local_cache_path TEXT,
@@ -238,6 +239,11 @@ export function initDatabase(dbPath) {
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_started_date ON work_items(started_date);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_work_items_date_time ON work_items(work_date DESC, work_time DESC, id DESC);');
+
+  const repoCols = db.prepare('PRAGMA table_info(git_repositories)').all();
+  if (repoCols.length > 0 && !repoCols.some((c) => c.name === 'auth_username')) {
+    db.exec('ALTER TABLE git_repositories ADD COLUMN auth_username TEXT;');
+  }
 
   const reviewCols = db.prepare('PRAGMA table_info(commit_risk_reviews)').all();
   if (reviewCols.length > 0 && !reviewCols.some((c) => c.name === 'checked_checklist_json')) {

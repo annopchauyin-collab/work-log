@@ -98,6 +98,7 @@ export const api = {
     repo_url: string;
     branch: string;
     auth_type: 'none' | 'token' | 'ssh';
+    auth_username?: string | null;
     token?: string;
     copy_token_from_repo_id?: number;
     author_emails: string;
@@ -114,10 +115,13 @@ export const api = {
   deleteRepository: (id: number) =>
     request<{ deleted: boolean }>(`/api/repositories/${id}`, { method: 'DELETE' }),
   testConnectionPreview: (payload: {
+    repository_id?: number | null;
     repo_url: string;
     branch: string;
     auth_type: 'none' | 'token' | 'ssh';
+    auth_username?: string | null;
     token?: string;
+    clear_token?: boolean;
     copy_token_from_repo_id?: number;
   }) =>
     request<{ ok: boolean; message: string; head_hash?: string }>('/api/repositories/test-connection', {

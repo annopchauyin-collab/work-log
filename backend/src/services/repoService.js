@@ -44,24 +44,43 @@ export function getRepositoryById(id, { includeSecret = false } = {}) {
   return mapPublicRepo(row);
 }
 
-function resolveEncryptedToken({
+function resolveAuthCredentials({
   auth_type,
+  auth_username,
   token,
+  clear_token = false,
   copy_token_from_repo_id,
+  existingAuthUsername = null,
   existingEncryptedToken = null,
 }) {
-  if (auth_type !== 'token') return null;
-  if (token) return encryptSecret(token);
-  if (copy_token_from_repo_id) {
+  if (auth_type === 'none') {
+    return { authUsername: null, encryptedToken: null };
+  }
+
+  let nextUsername =
+    auth_username !== undefined
+      ? String(auth_username || '').trim() || null
+      : existingAuthUsername || null;
+
+  let nextEncryptedToken = existingEncryptedToken;
+  if (clear_token) {
+    nextEncryptedToken = null;
+  } else if (token) {
+    nextEncryptedToken = encryptSecret(token);
+  } else if (copy_token_from_repo_id) {
     const source = getRepositoryById(copy_token_from_repo_id, { includeSecret: true });
     if (!source || !source.encrypted_token) {
-      const err = new Error('Source repository does not have a saved token.');
+      const err = new Error('Repository ต้นทางยังไม่ได้บันทึก Token/Password ไว้');
       err.statusCode = 400;
       throw err;
     }
-    return source.encrypted_token;
+    nextEncryptedToken = source.encrypted_token;
+    if (!nextUsername && source.auth_username) {
+      nextUsername = source.auth_username;
+    }
   }
-  return existingEncryptedToken;
+
+  return { authUsername: nextUsername, encryptedToken: nextEncryptedToken };
 }
 
 export function createRepository({
@@ -70,14 +89,16 @@ export function createRepository({
   repo_url,
   branch = 'main',
   auth_type = 'none',
+  auth_username = null,
   token = null,
   copy_token_from_repo_id = null,
   author_emails,
   is_active = true,
 }) {
   const db = getDb();
-  const encryptedToken = resolveEncryptedToken({
+  const { authUsername, encryptedToken } = resolveAuthCredentials({
     auth_type,
+    auth_username,
     token,
     copy_token_from_repo_id,
   });
@@ -85,8 +106,8 @@ export function createRepository({
   const info = db
     .prepare(
       `INSERT INTO git_repositories
-         (project_id, name, repo_url, branch, auth_type, encrypted_token, author_emails, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+         (project_id, name, repo_url, branch, auth_type, auth_username, encrypted_token, author_emails, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       Number(project_id),
@@ -94,6 +115,7 @@ export function createRepository({
       repo_url.trim(),
       branch.trim() || 'main',
       auth_type,
+      authUsername,
       encryptedToken,
       author_emails.trim(),
       is_active ? 1 : 0
@@ -112,17 +134,21 @@ export function updateRepository(id, data) {
   if (!existing) return null;
 
   const nextAuthType = data.auth_type ?? existing.auth_type;
-  const nextEncryptedToken = resolveEncryptedToken({
-    auth_type: nextAuthType,
-    token: data.token,
-    copy_token_from_repo_id: data.copy_token_from_repo_id,
-    existingEncryptedToken: existing.encrypted_token,
-  });
+  const { authUsername: nextAuthUsername, encryptedToken: nextEncryptedToken } =
+    resolveAuthCredentials({
+      auth_type: nextAuthType,
+      auth_username: data.auth_username,
+      token: data.token,
+      clear_token: Boolean(data.clear_token),
+      copy_token_from_repo_id: data.copy_token_from_repo_id,
+      existingAuthUsername: existing.auth_username,
+      existingEncryptedToken: existing.encrypted_token,
+    });
 
   db.prepare(
     `UPDATE git_repositories
      SET project_id = ?, name = ?, repo_url = ?, branch = ?, auth_type = ?,
-         encrypted_token = ?, author_emails = ?, is_active = ?
+         auth_username = ?, encrypted_token = ?, author_emails = ?, is_active = ?
      WHERE id = ?`
   ).run(
     data.project_id !== undefined ? Number(data.project_id) : existing.project_id,
@@ -130,6 +156,7 @@ export function updateRepository(id, data) {
     data.repo_url !== undefined ? data.repo_url.trim() : existing.repo_url,
     data.branch !== undefined ? data.branch.trim() : existing.branch,
     nextAuthType,
+    nextAuthUsername,
     nextEncryptedToken,
     data.author_emails !== undefined ? data.author_emails.trim() : existing.author_emails,
     data.is_active !== undefined ? (data.is_active ? 1 : 0) : existing.is_active ? 1 : 0,
