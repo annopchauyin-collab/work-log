@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { FolderKanban, Merge, Plus, Tag, Trash2 } from 'lucide-react';
+import { Check, FolderKanban, Merge, PenLine, Plus, Tag, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { Category, Project } from '../types';
 
@@ -14,6 +14,14 @@ export const ProjectsPage: React.FC = () => {
   const [pSlug, setPSlug] = useState('');
   const [pDesc, setPDesc] = useState('');
   const [pColor, setPColor] = useState('#3B82F6');
+
+  // Inline Edit Project state
+  const [editingProjId, setEditingProjId] = useState<number | null>(null);
+  const [editPName, setEditPName] = useState('');
+  const [editPSlug, setEditPSlug] = useState('');
+  const [editPDesc, setEditPDesc] = useState('');
+  const [editPColor, setEditPColor] = useState('#3B82F6');
+  const [savingProj, setSavingProj] = useState(false);
 
   // Category form & merge
   const [newCatName, setNewCatName] = useState('');
@@ -48,6 +56,39 @@ export const ProjectsPage: React.FC = () => {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'สร้างโปรเจกต์ไม่สำเร็จ');
+    }
+  };
+
+  const startEditProject = (p: Project) => {
+    setEditingProjId(p.id);
+    setEditPName(p.name);
+    setEditPSlug(p.slug);
+    setEditPDesc(p.description || '');
+    setEditPColor(p.color || '#3B82F6');
+    setError('');
+    setNotice('');
+  };
+
+  const handleSaveProjectEdit = async (e: React.FormEvent, id: number) => {
+    e.preventDefault();
+    if (!editPName.trim()) return;
+    setSavingProj(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.updateProject(id, {
+        name: editPName.trim(),
+        slug: editPSlug.trim() || editPName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        description: editPDesc.trim() || null,
+        color: editPColor,
+      });
+      setEditingProjId(null);
+      setNotice('อัปเดตข้อมูลโปรเจกต์เรียบร้อยแล้ว');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'อัปเดตโปรเจกต์ไม่สำเร็จ');
+    } finally {
+      setSavingProj(false);
     }
   };
 
@@ -146,7 +187,7 @@ export const ProjectsPage: React.FC = () => {
           </h2>
 
           <form onSubmit={handleCreateProject} className="space-y-2.5 pb-4 border-b border-slate-200">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 required
@@ -201,48 +242,124 @@ export const ProjectsPage: React.FC = () => {
             {projects.length === 0 ? (
               <p className="text-xs text-slate-500 text-center py-4">ยังไม่มีโปรเจกต์</p>
             ) : (
-              projects.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2 p-3 rounded-lg border border-slate-200"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="w-3 h-3 rounded-full shrink-0"
-                        style={{ backgroundColor: p.color }}
+              projects.map((p) =>
+                editingProjId === p.id ? (
+                  <form
+                    key={p.id}
+                    onSubmit={(e) => handleSaveProjectEdit(e, p.id)}
+                    className="p-3 rounded-xl border border-indigo-300 bg-indigo-50/40 space-y-2.5"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        placeholder="ชื่อโปรเจกต์"
+                        value={editPName}
+                        onChange={(e) => setEditPName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
                       />
-                      <span className={`text-sm font-medium ${p.is_active ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
-                        {p.name}
-                      </span>
-                      <span className="text-xs font-mono text-slate-400">/{p.slug}</span>
+                      <input
+                        type="text"
+                        required
+                        placeholder="slug"
+                        value={editPSlug}
+                        onChange={(e) => setEditPSlug(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono"
+                      />
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      {p.work_item_count ?? 0} รายการงาน &bull; {p.repo_count ?? 0} Repos
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="คำอธิบายสั้นๆ (ไม่บังคับ)"
+                        value={editPDesc}
+                        onChange={(e) => setEditPDesc(e.target.value)}
+                        className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                      />
+                      <input
+                        type="color"
+                        value={editPColor}
+                        onChange={(e) => setEditPColor(e.target.value)}
+                        className="w-10 h-9 rounded-lg border border-slate-200 bg-white p-0.5 cursor-pointer shrink-0"
+                        title="เลือกสีประจำโปรเจกต์"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={savingProj}
+                        onClick={() => setEditingProjId(null)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50"
+                      >
+                        <X className="w-3.5 h-3.5" /> ยกเลิก
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingProj}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium"
+                      >
+                        <Check className="w-3.5 h-3.5" /> {savingProj ? 'กำลังบันทึก...' : 'บันทึก'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div
+                    key={p.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg border border-slate-200"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: p.color }}
+                        />
+                        <span
+                          className={`text-sm font-medium break-words ${
+                            p.is_active ? 'text-slate-900' : 'text-slate-400 line-through'
+                          }`}
+                        >
+                          {p.name}
+                        </span>
+                        <span className="text-xs font-mono text-slate-400">/{p.slug}</span>
+                      </div>
+                      {p.description && (
+                        <p className="text-xs text-slate-500 mt-0.5 break-words">{p.description}</p>
+                      )}
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {p.work_item_count ?? 0} รายการงาน &bull; {p.repo_count ?? 0} Repos
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditProject(p)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        title="แก้ไขชื่อ, slug, คำอธิบาย หรือสีโปรเจกต์"
+                      >
+                        <PenLine className="w-3.5 h-3.5" /> แก้ไข
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleActive(p)}
+                        className={`px-2.5 py-1.5 sm:py-1 rounded-lg text-xs font-medium border ${
+                          p.is_active
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-slate-200 bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {p.is_active ? 'Active' : 'Inactive'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProject(p)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        title="ลบโปรเจกต์"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleActive(p)}
-                      className={`px-2 py-1 rounded text-xs font-medium border ${
-                        p.is_active
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : 'border-slate-200 bg-slate-100 text-slate-500'
-                      }`}
-                    >
-                      {p.is_active ? 'Active' : 'Inactive'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteProject(p)}
-                      className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))
+                )
+              )
             )}
           </div>
         </div>
