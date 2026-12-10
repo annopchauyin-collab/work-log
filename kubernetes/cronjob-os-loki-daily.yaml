@@ -21,7 +21,7 @@ spec:
   failedJobsHistoryLimit: 5
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 300 # สูงสุด 5 นาที
+      activeDeadlineSeconds: 600 # สูงสุด 5 นาที
       backoffLimit: 1
       template:
         metadata:
