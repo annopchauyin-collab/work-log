@@ -1,0 +1,81 @@
+# ==================================================================
+# CronJob: worklog-hub-os-loki-daily
+# สรุป OS Logs ({job="os-logs"} / journald) ประจำวันจาก Grafana Loki + วิเคราะห์ด้วย Gemini AI
+# บันทึกประวัติการใช้ Token ลง SQLite (ai_usage_logs) และแจ้งเตือนผ่าน FCM
+# ทำงานทุกวัน เวลา 20:35 น. (Asia/Bangkok)
+# ==================================================================
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: worklog-hub-os-loki-daily
+  namespace: tj-apps
+  labels:
+    app: worklog-hub
+    tier: cron
+    job: os-loki-daily
+spec:
+  schedule: "35 20 * * *" # ทุกวัน เวลา 20:35 น.
+  timeZone: "Asia/Bangkok"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300 # สูงสุด 5 นาที
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: worklog-hub
+            tier: cron
+            job: os-loki-daily
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: os-loki-summary-runner
+              image: worklog-hub:latest
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+              command: ["node", "src/jobs/dailyOsLokiSummary.js"]
+              env:
+                - name: NODE_ENV
+                  value: production
+                - name: TZ
+                  value: Asia/Bangkok
+                - name: DATABASE_URL
+                  value: "file:/app/data/worklog.db"
+                - name: NODE_OPTIONS
+                  value: "--dns-result-order=ipv4first"
+                - name: OS_LOKI_QUERY
+                  value: '{job="os-logs"}'
+              envFrom:
+                - secretRef:
+                    name: worklog-hub-env
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "128Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "512Mi"
+              volumeMounts:
+                - name: data
+                  mountPath: /app/data
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: worklog-hub-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
